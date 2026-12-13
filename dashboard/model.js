@@ -1,272 +1,288 @@
-// Pre-Token Radar model, radar-2. One file, run twice: main.ts loads it in Node to write board.json,
-// and the page loads it to recompute every row from the same snapshot. Nothing here names a protocol:
-// each figure comes from the snapshot's ten fields, and the market multiples come from the snapshot's
-// own protocols whose token already trades.
+// Pre-Token Radar model radar-3: one file run by main.ts (Node) and by the page (browser).
+// implied value = launch value (Huber log-log fit of market cap on TVL over traded peers)
+//               x launch odds (logistic fit: records a token = 1, none = 0) — both fitted on the
+// snapshot, every term tested held-out. No protocol name or slug appears in this file.
 (function (root) {
   'use strict';
-  const VERSION = 'radar-2';
-  const DAY = 86400000;
+  const A = { position: 7500, weeks: 12, drop: 0.10, tbill: 0.04, hurdle: 50, B: 200, seed: 20261114, lambda: 3, huberK: 1.345 };
+  const POSITIONS = [1000, 3000, 7500, 30000], DROPS = [0.05, 0.10, 0.20];
+  const L0 = Math.log(5e7); // sizes are centred on a $50M protocol
 
-  const P = {
-    airdrop_share: 0.10, // share of the implied value a farm plan assumes goes to users, pro-rata to TVL
-    shrink_k: 5,         // pseudo-count pulling a thin family's multiple toward the whole market's
-    mult_min: 0.02, mult_max: 2,
-    growth_floor: -50, growth_cap: 100, growth_exp: 0.5,
-    dur_floor: 0.5, dur_tau: 365, unknown_age: 365,
-    breadth_step: 0.03, breadth_max: 5,
-  };
-
-  // The house watchlist rule (input/README.md) and three wrapper categories the radar adds below it.
-  const HOUSE_CATS = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
-  const WRAP_CATS = ['Cross Chain Bridge', 'Anchor BTC', 'Decentralized BTC', 'Stablecoin Wrapper'];
-  const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
-  const WRAP_WORD = /\b(wrapped|staked|staking)\b/i;
-  const LST_TICKER = /\bst[A-Z]{3,}\b/;
+  // ---- set-aside rules: category, name pattern, shared brand ----
+  const HOUSE = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
+  const WRAPS = ['Cross Chain Bridge', 'Anchor BTC', 'Decentralized BTC', 'Stablecoin Wrapper'];
+  const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/, WRAPWORD = /\b(wrapped|staked|staking)\b/i, LST = /\bst[A-Z]{3,}\b/;
   const EXCHANGE = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/;
   const STOP = ['the', 'project', 'network', 'protocol', 'finance', 'capital', 'labs', 'dao', 'money', 'stable'];
-
-  // Value families: categories whose traded tokens price TVL alike. Anything unlisted is infra.
   const FAMILY = {
     credit: ['Lending', 'CDP', 'CDP Manager', 'Uncollateralized Lending', 'Collateral Management'],
     trading: ['Dexs', 'Derivatives', 'Options', 'Prediction Market', 'Interest Rate Derivatives', 'OTC Marketplace', 'NFT Marketplace', 'Launchpad'],
-    'asset-mgmt': ['Risk Curators', 'Onchain Capital Allocator', 'Liquidity Manager', 'Yield Aggregator', 'Indexes', 'Options Vault'],
+    curation: ['Risk Curators', 'Onchain Capital Allocator', 'Liquidity Manager', 'Yield Aggregator', 'Indexes', 'Options Vault'],
     yield: ['Yield', 'Basis Trading', 'Leveraged Farming', 'Farm', 'Stablecoin Wrapper', 'Dual-Token Stablecoin', 'CeDeFi', 'Governance Incentives', 'Token Locker'],
     rwa: ['RWA'],
   };
-  const famOf = (cat) => Object.keys(FAMILY).find((f) => FAMILY[f].includes(cat)) || 'infra';
+  const FAMS = Object.keys(FAMILY).concat('infra');
+  const famOf = (c) => FAMS.find((f) => FAMILY[f] && FAMILY[f].includes(c)) || 'infra';
+  const lead = (n) => { const w = n.toLowerCase().split(/[\s-]+/)[0]; return w.length > 2 && !STOP.includes(w) ? w : null; };
+  const hasToken = (p) => p.gecko_id !== null || p.symbol !== null || p.mcap_usd > 0;
 
-  // Typical cost of one DeFi transaction, in dollars, by chain; any chain unlisted is an L2 at $0.05.
-  const GAS = { Ethereum: 1.5, Bitcoin: 2, Tron: 1, Cardano: 0.2, Binance: 0.08, Avalanche: 0.05, Polygon: 0.02, Solana: 0.01, Sui: 0.02, Aptos: 0.02, Algorand: 0.01, Stellar: 0.01, Ripple: 0.01, Near: 0.02 };
-  const gasOf = (c) => (GAS[c] === undefined ? 0.05 : GAS[c]);
-
-  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-  const quant = (a, t) => {
-    const s = a.slice().sort((x, y) => x - y), i = (s.length - 1) * t, l = Math.floor(i);
-    return s[l] + (s[Math.ceil(i)] - s[l]) * (i - l);
-  };
-  const commas = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  function money(x) {
-    const a = Math.abs(x), s = x < 0 ? '-' : '';
-    if (a >= 1e9) return s + '$' + (a / 1e9).toFixed(2) + 'B';
-    if (a >= 1e6) return s + '$' + (a / 1e6).toFixed(1) + 'M';
-    if (a >= 1e4) return s + '$' + Math.round(a / 1e3) + 'K';
-    if (a >= 100) return s + '$' + commas(a);
-    return s + '$' + a.toFixed(2).replace(/\.00$/, '');
+  // ---- small numerics ----
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const sig = (z) => 1 / (1 + Math.exp(-z));
+  function quant(a, t) { const s = a.slice().sort((x, y) => x - y), i = (s.length - 1) * t, l = Math.floor(i); return s[l] + (s[Math.ceil(i)] - s[l]) * (i - l); }
+  const median = (a) => quant(a, 0.5);
+  function fnv(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function solve(M, b) { // Gaussian elimination with partial pivoting
+    const n = b.length, a = M.map((r, i) => r.concat(b[i]));
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
+      [a[c], a[p]] = [a[p], a[c]];
+      for (let r = c + 1; r < n; r++) { const f = a[r][c] / a[c][c]; for (let k = c; k <= n; k++) a[r][k] -= f * a[c][k]; }
+    }
+    const x = new Array(n).fill(0);
+    for (let r = n - 1; r >= 0; r--) { let s = a[r][n]; for (let k = r + 1; k < n; k++) s -= a[r][k] * x[k]; x[r] = s / a[r][r]; }
+    return x;
   }
-  const poss = (n) => (/s$/i.test(n) ? n + "'" : n + "'s");
-  const pct = (x, d) => (x > 0 ? '+' : '') + x.toFixed(d === undefined ? 1 : d) + '%';
-  const lead = (name) => {
-    const w = name.toLowerCase().split(/[\s\-]+/)[0];
-    return w.length >= 3 && !STOP.includes(w) ? w : null;
-  };
-  function ageDays(asOf, listed) {
-    if (!listed) return null;
-    const d = Math.floor((Date.parse(asOf + 'T00:00:00Z') - Date.parse(listed + 'T00:00:00Z')) / DAY);
-    return Number.isFinite(d) ? Math.max(0, d) : null;
+  function normal(X, w, z, pen) { // solve (X'WX + diag(pen)) b = X'Wz
+    const p = pen.length, M = pen.map((v, i) => { const r = new Array(p).fill(0); r[i] = v; return r; }), v = new Array(p).fill(0);
+    X.forEach((x, i) => { for (let j = 0; j < p; j++) { const a = w[i] * x[j]; v[j] += a * z[i]; for (let k = 0; k <= j; k++) M[j][k] += a * x[k]; } });
+    for (let j = 0; j < p; j++) for (let k = 0; k < j; k++) M[k][j] = M[j][k];
+    return solve(M, v);
   }
-  const hasToken = (p) => p.gecko_id !== null || (p.mcap_usd !== null && p.mcap_usd > 0);
+  const dot = (b, x) => x.reduce((s, v, i) => s + v * b[i], 0);
 
-  // Market multiples: log(mcap / TVL) of every traded token outside the wrapper categories, by family,
-  // median and quartiles shrunk toward the whole market's by n / (n + k).
-  function calibrate(protocols) {
-    const skip = HOUSE_CATS.concat(WRAP_CATS);
-    const peers = protocols.filter((p) => p.gecko_id !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && !skip.includes(p.category));
-    const logs = (list) => list.map((p) => Math.log(p.mcap_usd / p.tvl_usd));
-    const all = logs(peers);
-    const g = [quant(all, 0.25), quant(all, 0.5), quant(all, 0.75)];
-    const out = { n: all.length, market: { lo: Math.exp(g[0]), mid: Math.exp(g[1]), hi: Math.exp(g[2]) }, families: {} };
-    for (const f of Object.keys(FAMILY).concat('infra')) {
-      const own = peers.filter((p) => famOf(p.category) === f), a = logs(own), n = a.length;
-      const w = n / (n + P.shrink_k);
-      const at = (t, i) => Math.exp(n ? w * quant(a, t) + (1 - w) * g[i] : g[i]);
-      out.families[f] = {
-        n, raw: n ? Math.exp(quant(a, 0.5)) : null,
-        lo: clamp(at(0.25, 0), P.mult_min, P.mult_max), mid: clamp(at(0.5, 1), P.mult_min, P.mult_max), hi: clamp(at(0.75, 2), P.mult_min, P.mult_max),
-        peers: own.sort((x, y) => y.mcap_usd - x.mcap_usd).slice(0, 3).map((p) => p.name),
-      };
+  // Huber M-estimate by iteratively reweighted least squares: big misses get weight k*s/|r|.
+  function huber(X, y, pen, b0) {
+    let w = y.map(() => 1), b = b0 || normal(X, w, y, pen);
+    for (let it = 0; it < 40; it++) {
+      const r = X.map((x, i) => y[i] - dot(b, x)), s = median(r.map(Math.abs)) / 0.6745 || 1e-9, c = A.huberK * s;
+      w = r.map((v) => (Math.abs(v) <= c ? 1 : c / Math.abs(v)));
+      const nb = normal(X, w, y, pen), d = Math.max(...nb.map((v, i) => Math.abs(v - b[i]))); b = nb;
+      if (d < 1e-10) break;
+    }
+    return b;
+  }
+  // Ridge-penalised logistic regression by Newton steps.
+  function logit(X, y, pen) {
+    let b = pen.map(() => 0);
+    for (let it = 0; it < 50; it++) {
+      const p = X.map((x) => sig(dot(b, x))), w = p.map((v) => Math.max(v * (1 - v), 1e-9));
+      const z = X.map((x, i) => dot(b, x) + (y[i] - p[i]) / w[i]);
+      const nb = normal(X, w, z, pen), d = Math.max(...nb.map((v, i) => Math.abs(v - b[i]))); b = nb;
+      if (d < 1e-10) break;
+    }
+    return b;
+  }
+
+  // ---- features and terms ----
+  function features(p, asOf, ymed) {
+    const d = p.listed_at ? (Date.parse(asOf) - Date.parse(p.listed_at)) / 864e5 : null;
+    return { l: Math.log(p.tvl_usd) - L0, g: clamp(p.change_7d === null ? 0 : p.change_7d, -50, 100) / 100, y: d === null ? ymed : Math.max(0, d) / 365,
+      c: Math.log(Math.max(1, p.chains.length)), fam: famOf(p.category), sl: (p.slug.length - 12) / 10, sh: fnv(p.slug) / 4294967296, known: d !== null };
+  }
+  const TERMS = {
+    'log TVL': (f) => [f.l], 'category': (f) => FAMS.map((x) => +(f.fam === x)), '7-day growth': (f) => [f.g],
+    'years with no token': (f) => [f.y], 'chain count': (f) => [f.c], 'curvature': (f) => [f.l * f.l],
+    'placebo: slug length': (f) => [f.sl], 'placebo: slug hash': (f) => [f.sh],
+  };
+  const row = (f, terms) => terms.reduce((x, t) => x.concat(TERMS[t](f)), [1]);
+  const pens = (terms) => terms.reduce((x, t) => x.concat(TERMS[t]({ fam: '' }).map(() => (t === 'category' ? A.lambda : 1e-6))), [0]);
+
+  // ---- launch value: held-out tests ----
+  const miss = (r) => Math.exp(r.reduce((s, v) => s + Math.abs(v), 0) / r.length), mmiss = (r) => Math.exp(median(r.map(Math.abs)));
+  function valueLOO(P, terms) {
+    const X = P.map((q) => row(q.f, terms)), y = P.map((q) => q.y), pen = pens(terms), b = huber(X, y, pen);
+    return X.map((x, i) => { const k = X.filter((_, j) => j !== i), bi = huber(k, y.filter((_, j) => j !== i), pen, b); return y[i] - dot(bi, x); });
+  }
+  function walkOrder(P) { // dated peers by listed_at; the first 40% only ever train
+    const dated = P.map((q, i) => i).filter((i) => P[i].f.known).sort((a, b) => (P[a].date < P[b].date ? -1 : P[a].date > P[b].date ? 1 : a - b));
+    return { always: P.map((q, i) => i).filter((i) => !P[i].f.known), dated, start: Math.ceil(dated.length * 0.4) };
+  }
+  function valueWF(P, terms) {
+    const o = walkOrder(P), pen = pens(terms), out = [];
+    for (let k = o.start; k < o.dated.length; k++) {
+      const tr = o.always.concat(o.dated.slice(0, k)), i = o.dated[k];
+      const b = huber(tr.map((j) => row(P[j].f, terms)), tr.map((j) => P[j].y), pen);
+      const flat = median(tr.map((j) => P[j].y - P[j].f.l));
+      out.push({ i, r: P[i].y - dot(b, row(P[i].f, terms)), flat: P[i].y - P[i].f.l - flat });
     }
     return out;
   }
-
-  // Implied value = TVL x family multiple x growth x durability x breadth.
-  function score(p, asOf, cal) {
-    const age = ageDays(asOf, p.listed_at), family = famOf(p.category), m = cal.families[family];
-    const g = clamp(p.change_7d === null ? 0 : p.change_7d, P.growth_floor, P.growth_cap);
-    const growth = Math.pow(1 + g / 100, P.growth_exp);
-    const durability = P.dur_floor + (1 - P.dur_floor) * (1 - Math.exp(-(age === null ? P.unknown_age : age) / P.dur_tau));
-    const breadth = 1 + P.breadth_step * Math.min(Math.max(p.chains.length - 1, 0), P.breadth_max);
-    const k = p.tvl_usd * growth * durability * breadth;
-    return {
-      age, family, growth, durability, breadth, multiple: m.mid,
-      implied: Math.max(1, Math.round(k * m.mid)), low: Math.max(1, Math.round(k * m.lo)), high: Math.max(1, Math.round(k * m.hi)),
-    };
+  // ---- launch odds: held-out tests ----
+  const brier = (p, y) => p.reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / p.length;
+  function auc(p, y) {
+    const idx = p.map((v, i) => i).sort((a, b) => p[a] - p[b]); let r = 0, n1 = 0, k = 0;
+    while (k < idx.length) { let j = k; while (j + 1 < idx.length && p[idx[j + 1]] === p[idx[k]]) j++; for (let m = k; m <= j; m++) if (y[idx[m]]) { r += (k + j) / 2 + 1; n1++; } k = j + 1; }
+    const n0 = y.length - n1; return (r - (n1 * (n1 + 1)) / 2) / (n1 * n0);
   }
-
-  // Why a pre-token protocol is a wrapper or a product of a traded token, or [] when it is a subject.
-  function wrapperReasons(p, tokenLeads) {
-    const r = [];
-    if (p.category === 'CEX') r.push("CEX category: an exchange's reserves, not a protocol launch");
-    else if (HOUSE_CATS.includes(p.category)) r.push(p.category + ' category: a wrapped, staked or bridged product');
-    if (WRAP_CATS.includes(p.category)) r.push(p.category + ' category: it holds an asset that already trades');
-    if (VERSIONED.test(p.name)) r.push('Name ends in a version marker: a release of another protocol');
-    if (WRAP_WORD.test(p.name) || LST_TICKER.test(p.name)) r.push('Name marks a wrapped or staked asset');
-    if (EXCHANGE.test(p.name)) r.push("Name begins with an exchange's name");
-    const t = lead(p.name) && tokenLeads[lead(p.name)];
-    if (t) r.push('Sibling ' + t.name + ' records the ' + (t.symbol || t.gecko_id) + ' token');
-    return r;
-  }
-
-  const nice = (x) => { const s = x >= 2000 ? 500 : x >= 500 ? 100 : 50; return Math.max(100, Math.round(x / s) * s); };
-  const KIND = {
-    curator: FAMILY['asset-mgmt'], credit: ['Lending', 'Uncollateralized Lending', 'Collateral Management'], cdp: ['CDP', 'CDP Manager'],
-    dex: ['Dexs'], perp: ['Derivatives', 'Options'], predict: ['Prediction Market'], rates: ['Interest Rate Derivatives'],
-    yield: ['Yield', 'Basis Trading', 'Stablecoin Wrapper', 'Dual-Token Stablecoin', 'CeDeFi', 'Leveraged Farming', 'Farm'],
-    rwa: ['RWA'], stake: ['Staking Pool', 'Restaking', 'Collateral Markets'], chain: ['Chain'], pay: ['Payments', 'Crypto Card Issuer'],
-    insure: ['Insurance'], gov: ['Governance Incentives'], otc: ['OTC Marketplace'],
-  };
-  const kindOf = (cat) => Object.keys(KIND).find((k) => KIND[k].includes(cat)) || 'generic';
-
-  // The category's two moves: the position itself, then the boost that category's points usually reward.
-  function moves(r, x) {
-    const n = r.name, ch = x.route, c = x.capital, M = money, gas2 = M(2 * x.gas), wk = x.weeks;
-    const P2 = (t, c2, d) => ({ t, c: c2, d });
-    switch (kindOf(r.category)) {
-      case 'curator': return [
-        P2(`Deposit ${M(c)} of USDC into ${poss(n)} largest stablecoin vault on ${ch}: sort its vault list by deposits and take the deepest, not the highest APY, since curator vaults with the most TVL carry the least strategy risk.`, `${M(c)} of capital and about ${gas2} of gas (approve and deposit)`, '10 minutes'),
-        x.second ? P2(`Move ${M(c * 0.25)} of it into a second ${n} vault on ${x.second}: it allocates on ${r.chains.length} chains, and multi-chain users are a common eligibility filter.`, `about ${M(2 * gasOf(x.second))} of gas`, '10 minutes')
-          : P2(`Add ${M(c * 0.25)} to a second ${n} vault holding ETH or BTC, so the wallet shows more than one of its strategies.`, `${M(c * 0.25)} of capital and ${gas2} of gas`, '10 minutes')];
-      case 'credit': return r.category === 'Uncollateralized Lending' ? [
-        P2(`Supply ${M(c)} of USDC to ${poss(n)} credit pool on ${ch}; unsecured lenders pay more because a borrower default is not backed by collateral, so size this as risk capital.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Read the pool's borrower list and withdrawal queue before depositing: note the notice period so the exit rule below is realistic.`, 'nothing', '15 minutes')] : [
-        P2(`Supply ${M(c)} of USDC to ${n} on ${ch} and enable it as collateral.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Borrow ${M(c * 0.25)} of a second stablecoin against it (25% loan-to-value keeps the health factor near 3) and supply that back: lending points usually count both supply and borrow.`, `about ${M(c * 0.25 * 0.08 * x.hold / 365)} of interest over ${x.hold} days at 8% APR`, '10 minutes')];
-      case 'cdp': return [
-        P2(`Lock ${M(c)} of collateral in ${n} on ${ch} and mint ${M(c * 0.4)} of its stablecoin: a 250% collateral ratio leaves a wide margin above liquidation.`, `${M(c)} of collateral, ${gas2} of gas and the mint fee`, '15 minutes'),
-        P2(`Deposit the minted ${M(c * 0.4)} in ${poss(n)} stability pool or savings module, where minted supply usually earns its points; top the collateral up if the ratio falls under 200%.`, `about ${M(x.gas)} of gas`, '5 minutes, then a weekly ratio check')];
-      case 'dex': return [
-        P2(`Provide ${M(c)} of liquidity to ${poss(n)} deepest stablecoin or major pair on ${ch}; if pools are concentrated, set a range of about ±5% so the position stays in range and earns.`, `${M(c)} of capital and about ${M(3 * x.gas)} of gas (two approvals and the deposit)`, '15 minutes'),
-        P2(`Swap ${M(Math.max(100, c / 2))} through ${n} once a week, out and back, so the wallet shows trading volume as well as liquidity.`, `about ${M(Math.max(100, c / 2) * 0.006 * wk + 2 * x.gas * wk)} in fees and gas over ${wk} weeks`, '5 minutes a week')];
-      case 'perp': return [
-        P2(`Deposit ${M(c)} of USDC margin on ${n} (${ch}) and trade with limit (maker) orders, which cost less than market orders and earn most perp points programs' maker credit.`, `${M(c)} of margin and ${gas2} of gas`, '15 minutes'),
-        P2(`Trade ${M(c * 5)} of notional a week delta-neutral (a long and a short of the same size, or a hedge elsewhere) to build volume without price risk.`, `about ${M(c * 5 * 0.0008 * wk)} in fees over ${wk} weeks at 0.04% a side`, '10 minutes a week')];
-      case 'predict': return [
-        P2(`Fund ${n} with ${M(c)} of USDC on ${ch} and spread it over 4 to 5 liquid markets that resolve within ${x.hold} days.`, `${M(c)} of stake and ${gas2} of gas`, '20 minutes'),
-        P2(`Rest limit orders on two of those markets instead of taking the spread, and trade at least once a week so the activity shows in more than one snapshot.`, 'the spread you do not pay, plus cents of gas', '10 minutes a week')];
-      case 'rates': return [
-        P2(`Put ${M(c * 0.8)} in a fixed-rate (PT) position on ${n} on ${ch} and hold it to maturity: the fixed yield covers the plan's gas.`, `${M(c * 0.8)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Buy ${M(c * 0.2)} of yield tokens (YT) on ${n}: a YT carries the points of the full underlying for a fraction of its price, so it multiplies points exposure.`, `${M(c * 0.2)}, which decays to zero by maturity`, '5 minutes')];
-      case 'yield': return [
-        P2(`Mint or deposit ${M(c)} into ${poss(n)} main yield product on ${ch} and, if it offers a staked or savings version, stake it there.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Read ${poss(n)} withdrawal terms before committing: basis and synthetic-dollar products often hold redemptions for a cooldown, so keep ${M(c * 0.1)} liquid elsewhere for gas and emergencies.`, 'nothing', '10 minutes')];
-      case 'rwa': return [
-        P2(`Complete ${poss(n)} onboarding (RWA issuers usually ask for KYC and sometimes a minimum ticket) and subscribe ${M(c)} on ${ch}.`, `${M(c)} of capital, ${gas2} of gas, KYC usually free`, '1 to 3 days for KYC, then 10 minutes'),
-        P2(`Keep the token in your own wallet, not an exchange, and if a lending market on ${ch} lists it as collateral, supply it there for a second activity record.`, `about ${M(x.gas)} of gas`, '10 minutes')];
-      case 'stake': return [
-        P2(`Stake ${M(c)} of the native asset through ${n} on ${ch} and keep the receipt token in the same wallet.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Pick an operator or pool with commission under 10% and over 99% uptime, and check the unbonding period so the exit rule below can be met.`, 'nothing', '15 minutes')];
-      case 'chain': return [
-        P2(`Bridge ${M(c)} to ${ch} through its official bridge and keep 10% of it as the chain's gas token.`, `${M(c)} of capital and the bridge fee, usually under ${M(Math.max(1, x.gas * 4))}`, '20 minutes'),
-        P2(`Use three of ${ch}'s own apps each week (a swap, a lend and a liquidity deposit): chain-level programs count distinct apps and active weeks.`, `about ${M(3 * x.gas * wk)} of gas over ${wk} weeks`, '15 minutes a week')];
-      case 'pay': return [
-        P2(r.category === 'Payments' ? `Open a ${n} wallet or channel with ${M(c)} of ${x.asset} and route 5 to 10 small payments a month through it.` : `Sign up for ${poss(n)} card (KYC), top it up with ${M(c)} on ${ch} and pay regular expenses with it.`, `${M(c)} held and about ${M(Math.max(1, 5 * x.gas))} in fees a month`, '30 minutes to set up'),
-        P2(`Keep the balance steady rather than withdrawing after each use: payment programs tend to weigh both volume and the balance held.`, 'the balance stays parked', 'ongoing')];
-      case 'insure': return [
-        P2(`Underwrite: deposit ${M(c)} into ${poss(n)} capital pool on ${ch}; you earn premiums and take the loss if a covered event pays out.`, `${M(c)} of capital at risk and ${gas2} of gas`, '10 minutes'),
-        P2(`Buy a small cover with ${n} (about ${M(c * 0.02)}) on a position you already hold, so the wallet is on both sides of the market.`, `${M(c * 0.02)} of premium`, '10 minutes')];
-      case 'gov': return [
-        P2(`Lock ${M(c)} through ${n} on ${ch} and vote in every epoch: governance-incentive programs pay those who vote, not those who only lock.`, `${M(c)} locked and ${gas2} of gas`, '10 minutes'),
-        P2(`Claim the vote incentives each week and add them back to the lock, so the position compounds and records an action every epoch.`, `about ${M(2 * x.gas * wk)} of gas over ${wk} weeks`, '5 minutes a week')];
-      case 'otc': return [
-        P2(`Onboard with ${n} (KYC), fund ${M(c)} and place one buy and one sell order on its most liquid market on ${ch}.`, `${M(c)} of capital and the trading fees`, '1 day for KYC, then 15 minutes'),
-        P2(`Repeat a small round trip each week so the account shows recurring volume.`, 'about 0.2% of the volume in fees', '10 minutes a week')];
-      default: return [
-        P2(`Deposit ${M(c)} of ${x.asset} into ${poss(n)} main product on ${ch} and keep the position open.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Use one more of ${poss(n)} features each week, a deposit, a swap or a vote, so the wallet records activity in every weekly snapshot.`, `about ${M(x.gas * wk)} of gas over ${wk} weeks`, '5 minutes a week')];
+  function oddsCV(Q, terms, folds) {
+    const pen = pens(terms), pred = new Array(Q.length);
+    for (let k = 0; k < 10; k++) {
+      const tr = Q.filter((_, i) => folds[i] !== k), b = logit(tr.map((q) => row(q.f, terms)), tr.map((q) => q.y), pen);
+      Q.forEach((q, i) => { if (folds[i] === k) pred[i] = sig(dot(b, row(q.f, terms))); });
     }
+    return pred;
+  }
+  function oddsWF(Q, terms) {
+    const o = walkOrder(Q), pen = pens(terms), test = o.dated.slice(o.start), pred = [], ys = [], step = Math.ceil(test.length / 8);
+    for (let k = 0; k < test.length; k += step) {
+      const tr = o.always.concat(o.dated.slice(0, o.start + k)), b = logit(tr.map((j) => row(Q[j].f, terms)), tr.map((j) => Q[j].y), pen);
+      test.slice(k, k + step).forEach((i) => { pred.push(sig(dot(b, row(Q[i].f, terms)))); ys.push(Q[i].y); });
+    }
+    return { pred, ys };
+  }
+  // Forward selection in a fixed order. score(terms) gives per-point held-out losses for two tests;
+  // a term stays only if, in BOTH tests, the paired gain beats one standard error of that gain.
+  function gain(a, b) { const d = a.map((v, i) => b[i] - v), m = d.reduce((s, v) => s + v, 0) / d.length; const sd = Math.sqrt(d.reduce((s, v) => s + (v - m) ** 2, 0) / (d.length - 1)); return { m, se: sd / Math.sqrt(d.length) }; }
+  function select(cands, base, score, show) {
+    let cur = base.slice(), s = score(cur); const table = [{ term: base.length ? base.join(' + ') : 'base rate', a: show(s[0]), b: show(s[1]), kept: true, base: true }];
+    for (const t of cands) {
+      const s2 = score(cur.concat(t)), g = [gain(s[0], s2[0]), gain(s[1], s2[1])], kept = g.every((x) => x.m < -x.se);
+      table.push({ term: t, a: show(s2[0]), b: show(s2[1]), z: g.map((x) => x.m / (x.se || 1e-12)), kept }); if (kept) { cur = cur.concat(t); s = s2; }
+    }
+    return { terms: cur, table };
   }
 
-  // A row's farm plan: wallet and route, the two moves, timing, family, hold, value and exit.
-  function farmPlan(r, sibs, tokenSib) {
-    const n = r.name, tvl = r.tvl_usd, main = r.chains[0] || 'its main chain';
-    const age = r.age_days, cap = nice(clamp(500 * Math.sqrt(tvl / 5e7), 100, 5000) * (age !== null && age < 90 ? 0.5 : 1));
-    let route = main;
-    if (gasOf(main) >= 1 && cap < 2000) {
-      const cheap = r.chains.slice(1).sort((a, b) => gasOf(a) - gasOf(b))[0];
-      if (cheap && gasOf(cheap) < gasOf(main)) route = cheap;
-    }
-    const gas = gasOf(route), hold = age === null ? 60 : age < 120 ? 90 : age < 365 ? 60 : 45, weeks = Math.ceil(hold / 7);
-    const second = r.chains.find((c) => c !== route && gasOf(c) < 1) || null;
-    const asset = route === 'Bitcoin' ? 'BTC' : 'USDC';
-    const x = { route, gas, capital: cap, hold, weeks, second, asset };
-    const steps = [];
-    const others = r.chains.length > 1 ? `; it counts TVL on ${r.chains.length} chains (${r.chains.slice(0, 4).join(', ')}${r.chains.length > 4 ? '…' : ''})` : '';
-    steps.push({
-      t: `Fund a fresh wallet on ${route} with ${money(cap)} of ${asset} and ${money(Math.max(5, gas * (6 + weeks)))} of gas${others}. ` +
-        (route !== main ? `${main} carries most of it, but a transaction there costs about ${money(gasOf(main))}, so a ${money(cap)} position is cheaper to farm on ${route} at about ${money(gas)}.` : `${route} is where most of its TVL sits, at about ${money(gas)} a transaction.`),
-      c: `${money(cap)} of capital, sized from its ${money(tvl)} TVL${age !== null && age < 90 ? ' and halved because it is under 90 days old' : ''}`, d: '10 minutes',
+  // ---- the ledger: every protocol exactly once ----
+  function ledger(s) {
+    const wl = new Set(s.watchlist), tok = {};
+    for (const p of s.protocols) if (hasToken(p)) { const l = lead(p.name); if (l && (!tok[l] || tok[l].tvl_usd < p.tvl_usd)) tok[l] = p; }
+    return s.protocols.map((p) => {
+      const why = [], code = [];
+      const add = (c, t) => { code.push(c); why.push(t); };
+      if (p.category === 'CEX') add('category', 'exchange reserves (CEX)');
+      else if (HOUSE.includes(p.category) || WRAPS.includes(p.category)) add('category', p.category + ': wraps, stakes or bridges an asset that trades');
+      if (VERSIONED.test(p.name)) add('version', 'versioned release of another protocol');
+      if (WRAPWORD.test(p.name) || LST.test(p.name)) add('name', 'wrapped or staked asset in its name');
+      if (EXCHANGE.test(p.name)) add('exchange', "starts with an exchange's name");
+      const t = !hasToken(p) && lead(p.name) && tok[lead(p.name)];
+      const sib = t && t.slug !== p.slug ? 'brand of ' + t.name + ' (' + (t.symbol || t.gecko_id) + ')' : null;
+      let bucket;
+      if (wl.has(p.slug)) bucket = 'watchlist';
+      else if (why.length) bucket = 'aside';
+      else if (hasToken(p)) bucket = p.gecko_id !== null && p.mcap_usd > 0 ? 'comp' : 'nocap';
+      else if (sib) bucket = 'aside';
+      else bucket = p.tvl_usd >= s.floor_usd ? 'offlist' : 'early';
+      return { p, bucket, code: bucket === 'aside' ? code[0] || 'brand' : bucket, reason: why[0] || sib || null, flags: wl.has(p.slug) ? why.concat(sib ? [sib] : []) : [] };
     });
-    for (const m of moves(r, x)) steps.push(m);
-    const c7 = r.change_7d;
-    steps.push(c7 === null ? { t: `DefiLlama reports no 7-day change for ${n}: open its TVL chart before depositing and enter only if TVL has held for the last two weeks.`, c: 'nothing', d: '5 minutes' }
-      : c7 >= 10 ? { t: `${poss(n)} TVL rose ${Math.abs(c7).toFixed(1)}% in 7 days to ${money(tvl)}: capital is arriving and a fixed points pool is split more ways each week, so deposit the full size now rather than averaging in.`, c: 'no extra cost', d: 'today' }
-      : c7 <= -10 ? { t: `${poss(n)} TVL fell ${Math.abs(c7).toFixed(1)}% in 7 days to ${money(tvl)}: stage the entry, half now and half in 7 days only if TVL holds above ${money(tvl * 0.9)}.`, c: `a second deposit's gas, about ${money(2 * gas)}`, d: '7 days to complete the entry' }
-      : { t: `${poss(n)} TVL is steady (${pct(c7)} in 7 days at ${money(tvl)}): a single entry is fine, then compare its TVL each week with today's figure.`, c: 'nothing', d: '2 minutes a week' });
-    if (tokenSib) steps.push({ t: `Caution: ${tokenSib.name} already records the ${tokenSib.symbol || tokenSib.gecko_id} token. ${n} records none, but its rewards may be paid in that token rather than a new one, so read the value below as an upper bound.`, c: 'nothing', d: '5 minutes' });
-    if (sibs.length) {
-      const fam = sibs.reduce((s, o) => s + o.tvl_usd, tvl);
-      steps.push({ t: `Also open a small position in ${sibs.slice(0, 3).map((o) => o.name).join(' and ')}: products from the same team on this board (${money(fam)} combined), and a single token would most likely cover the family.`, c: `about ${money(cap * 0.25)} more capital`, d: '15 minutes' });
-    }
-    steps.push({ t: `Hold for at least ${hold} days (${weeks} weekly snapshots). ${n} has ${age === null ? 'run since an unreported date' : 'run ' + age + ' days since ' + r.listed_at} with no token recorded; ${age !== null && age < 120 ? 'a young protocol is usually still early in its first points season, so the longer hold' : 'a protocol that has gone this long without one tends to reward steady, retroactive use, so keep the position open through the whole window rather than in bursts'}.`, c: `${money(cap)} parked`, d: `${hold} days` });
-    const per = (r.implied_value_usd / tvl) * P.airdrop_share, ev = cap * per;
-    const spend = gas * (6 + weeks);
-    steps.push({ t: `Value check: the board implies ${money(r.implied_value_usd)} for ${poss(n)} token (range ${money(r.low_usd)} to ${money(r.high_usd)}). If ${P.airdrop_share * 100}% goes to users pro-rata to TVL, ${money(cap)} earns about ${money(ev)}, ${(per * 100).toFixed(2)}% of the deposit, against about ${money(spend)} of gas; break-even deposit is ${money(spend / per)}.`, c: `about ${money(spend)} of gas over the plan`, d: 'at the token event' });
-    steps.push({ t: `Exit rule: withdraw if ${poss(n)} TVL falls under ${money(tvl * 0.7)} (30% below today's) or one week prints worse than -25%; claim only through ${poss(n)} own app, never a link sent to you.`, c: `about ${money(2 * gas)} of gas to withdraw`, d: '10 minutes' });
-    return { steps, capital: cap, hold, route, ev_per_1k: 1000 * per, ev };
+  }
+  const RANKED = ['watchlist', 'offlist', 'early'];
+
+  // ---- farm economics: chain costs by chain, frictions and plans by category ----
+  const GAS = { Ethereum: 1.5, Bitcoin: 2, Tron: 1, Cardano: 0.2, Binance: 0.08, Avalanche: 0.05, Polygon: 0.02, Solana: 0.01, Sui: 0.02, Aptos: 0.02, Algorand: 0.01, Stellar: 0.01, Ripple: 0.01, Near: 0.02 };
+  const gasOf = (c) => (c in GAS ? GAS[c] : 0.05);
+  // kind: [categories, friction (entry+exit share of position), assumed own yield a year, hours a week, KYC hours, core move, second move]
+  const KINDS = {
+    curator: [FAMILY.curation, 0.001, 0.045, 0.1, 0, 'Deposit {P} USDC into the deepest stablecoin vault {n} runs on {ch}, chosen by deposits not headline APY', 'Move {q} into a second {n} vault holding ETH or BTC so the wallet shows two strategies'],
+    credit: [FAMILY.credit.slice(0, 1).concat(FAMILY.credit.slice(3)), 0.001, 0.04, 0.15, 0, 'Supply {P} USDC to {n} on {ch} and enable it as collateral', 'Borrow {q} of a second stablecoin at 25% loan-to-value (health factor near 3) and supply it back'],
+    cdp: [['CDP', 'CDP Manager'], 0.003, 0.03, 0.15, 0, 'Lock {P} of collateral in {n} on {ch} and mint {h} of its stablecoin at a 250% collateral ratio', 'Put the minted {h} in its stability pool or savings module; top up if the ratio falls under 200%'],
+    dex: [['Dexs'], 0.006, 0.03, 0.25, 0, 'Add {P} of liquidity to the deepest stable or major pair on {n} ({ch}), a ±5% range if pools are concentrated', 'Swap {q} out and back through {n} once a week so the wallet shows volume as well as liquidity'],
+    perp: [['Derivatives', 'Options'], 0.004, 0, 0.5, 0, 'Deposit {P} USDC margin on {n} ({ch}) and quote with limit orders, which pay maker fees', 'Run {v} of delta-neutral notional a week (long here, short the same size elsewhere)'],
+    predict: [['Prediction Market', 'OTC Marketplace'], 0.01, 0, 0.5, 1, 'Fund {n} with {P} USDC on {ch} across 4 to 5 liquid markets that resolve inside {W} weeks', 'Rest limit orders on two markets instead of crossing the spread, and trade once a week'],
+    rates: [['Interest Rate Derivatives'], 0.004, 0.05, 0.1, 0, 'Put {h8} in a fixed-rate principal token on {n} ({ch}) held to maturity', 'Buy {q2} of yield tokens on {n}: each carries the points of the full underlying'],
+    yield: [FAMILY.yield, 0.002, 0.05, 0.1, 0, 'Mint or deposit {P} into the main yield product of {n} on {ch}, then stake it if a staked version exists', 'Read the redemption cooldown before committing and keep {q1} liquid for gas and exits'],
+    rwa: [['RWA', 'Crypto Card Issuer', 'Payments'], 0.003, 0.04, 0.1, 1, 'Pass the KYC of {n} and subscribe or load {P} on {ch}', 'Keep the asset in your own wallet and use it once a month so the account stays active'],
+    stake: [['Staking Pool', 'Restaking', 'Collateral Markets', 'Chain', 'Insurance', 'Privacy'], 0.002, 0.03, 0.1, 0, 'Stake or deposit {P} through {n} on {ch} and keep the receipt token in the same wallet', 'Pick an operator or pool under 10% commission and note the unbonding period before you commit'],
+  };
+  const kindOf = (c) => Object.keys(KINDS).find((k) => KINDS[k][0].includes(c)) || 'yield';
+  const money = (x) => { const a = Math.abs(x), s = x < 0 ? '-$' : '$'; return a >= 1e9 ? s + (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? s + (a / 1e6).toFixed(1) + 'M' : a >= 1e4 ? s + Math.round(a / 1e3) + 'K' : a >= 100 ? s + Math.round(a).toLocaleString('en-US') : s + a.toFixed(2); };
+  const cost = (x, what) => (x < 0 ? `${what} earns ${money(-x)}` : `${money(x)} ${what}`);
+  const hrs = (h) => (h < 1 ? Math.round(h * 60) + ' min' : h.toFixed(1) + ' h');
+
+  // One position's economics: capture = implied x drop share x pro-rata share of TVL, less costs.
+  function farm(r, P, s, W) {
+    P = P || A.position; s = s || A.drop; W = W || A.weeks;
+    const k = KINDS[r.kind], g = gasOf(r.route), tx = 4 + W;
+    const capture = (r.implied * s * P) / (r.tvl + P), gas = g * tx, friction = P * k[1], carry = (P * (A.tbill - k[2]) * W) / 52;
+    const net = capture - gas - friction - carry, hours = 0.75 + k[4] + W * k[3], perHour = net / hours;
+    const per = (r.implied * s) / r.tvl, rate = k[1] + ((A.tbill - k[2]) * W) / 52;
+    return { P, s, W, capture, gas, tx, friction, carry, net, hours, perHour, verdict: net <= 0 ? 'SKIP' : perHour >= A.hurdle ? 'FARM' : 'MARGINAL',
+      breakEven: per > rate ? gas / (per - rate) : Infinity, dropBE: ((gas + friction + carry) * (r.tvl + P)) / (r.implied * P) };
   }
 
-  const stepText = (s) => {
-    let t = `${s.t} Cost: ${s.c}. Time: ${s.d}.`.replace(/\s+/g, ' ').trim();
-    if (t.length > 600) t = t.slice(0, 597) + '...';
-    return t;
-  };
+  // The farm plan: 8 to 10 steps, each with an action, a dollar cost and a time.
+  function plan(r, e) {
+    const k = KINDS[r.kind], g = gasOf(r.route), P = e.P, n = r.name, fill = (t) => t.replace(/\{(\w+)\}/g, (_, v) => ({ P: money(P), q: money(P / 4), h: money(P * 0.4), h8: money(P * 0.8), q2: money(P * 0.2), q1: money(P * 0.1), v: money(P * 5), W: e.W, n, ch: r.route })[v]);
+    const c7 = r.change_7d, step = (t, c, d) => `${t}. Cost: ${c}. Time: ${d}.`;
+    const out = [
+      step(`Fund a fresh wallet on ${r.route} with ${money(P)} of USDC and a gas float: ${r.chains.length > 1 ? r.route + ' is the cheapest of its ' + r.chains.length + ' chains' : r.route + ' is its only chain'}, at about ${money(g)} a transaction, ${e.tx} transactions over the plan`, `${money(Math.max(5, g * e.tx))} gas float, bridge fee extra`, '15 min'),
+      step(fill(k[5]), `${money(P)} deployed, ${money(e.friction / 2)} entry friction, ${money(2 * g)} gas`, k[4] ? k[4] + ' h for KYC, then 15 min' : '15 min'),
+      step(fill(k[6]), `${money(2 * g)} gas`, '10 min'),
+      c7 === null ? step(`No 7-day TVL change is reported for ${n}: check its last two weeks of TVL before entering`, '$0', '5 min')
+        : c7 <= -10 ? step(`TVL fell ${Math.abs(c7).toFixed(1)}% in 7 days to ${money(r.tvl)}: enter half now and the other half in 7 days only if TVL holds above ${money(r.tvl * 0.9)}`, `${money(2 * g)} for the second deposit`, '7 days')
+        : step(`TVL ${c7 >= 0 ? 'rose ' + c7.toFixed(1) : 'slipped ' + (-c7).toFixed(1)}% in 7 days to ${money(r.tvl)}: ${c7 >= 10 ? 'a fixed points pool is being split more ways each week, so enter the full size now' : 'a single full entry is fine'}`, '$0', 'today'),
+      step(`Each week for ${e.W} weeks, claim, compound or re-quote once on ${r.route} so every weekly snapshot sees the wallet`, `${money(g * e.W)} gas in total`, `${hrs(k[3])} a week, ${hrs(k[3] * e.W)} in total`),
+      step(`Carry: ${money(P)} for ${e.W} weeks earning an assumed ${(k[2] * 100).toFixed(1)}% (typical for ${r.kind} positions) against a ${(A.tbill * 100).toFixed(1)}% T-bill, plus ${money(e.friction)} entry and exit friction`, `${cost(e.carry, 'carry')}, ${money(e.friction)} friction`, `${e.W} weeks`),
+      step(`Expected capture: implied ${money(r.implied)} x ${Math.round(e.s * 100)}% drop share x your ${((100 * P) / (r.tvl + P)).toPrecision(2)}% of TVL = ${money(e.capture)}; net ${money(e.net)}, ${money(e.perHour)} an hour: ${e.verdict} against the $${A.hurdle}/h hurdle`, `${cost(e.gas + e.friction + e.carry, 'all-in')}`, `${hrs(e.hours)} of work`),
+      step(`Break-even: ${isFinite(e.breakEven) ? 'a position of ' + money(e.breakEven) : 'no position size'} at a ${Math.round(e.s * 100)}% drop; at ${money(P)} ${e.dropBE > 1 ? 'no drop share up to 100% covers the costs' : e.dropBE <= 0 ? 'the yield alone covers the costs' : 'the drop must reach ' + (e.dropBE * 100).toFixed(1) + '% of the token'}`, '$0 to check', '5 min'),
+      step(`Exit trigger: withdraw if TVL falls below ${money(r.tvl * 0.7)} (30% under today) or a week prints worse than -25%; claim only through the app of ${n}`, `${money(2 * g + e.friction / 2)} to exit`, '15 min'),
+    ];
+    if (r.flags.length) out.splice(8, 0, step(`Caution: ${r.flags.join('; ')}; rewards may come in an existing token, so treat the capture as an upper bound`, '$0', '5 min'));
+    return out;
+  }
 
-  // The whole radar: every protocol classified, the subjects scored, ranked and given a plan.
+  // ---- the whole radar: fits, tests, bands, odds, bootstrap ranks, economics ----
   function build(s) {
-    const cal = calibrate(s.protocols), wl = new Set(s.watchlist), tokenLeads = {};
-    for (const p of s.protocols) if (hasToken(p) || p.symbol !== null) {
-      const l = lead(p.name);
-      if (l && (!tokenLeads[l] || tokenLeads[l].tvl_usd < p.tvl_usd)) tokenLeads[l] = p;
+    const L = ledger(s), known = s.protocols.filter((p) => p.listed_at).map((p) => (Date.parse(s.as_of) - Date.parse(p.listed_at)) / 864e5 / 365);
+    const ymed = median(known), F = (e) => ({ e, f: features(e.p, s.as_of, ymed), date: e.p.listed_at || '' });
+    const P = L.filter((e) => e.bucket === 'comp').map((e) => Object.assign(F(e), { y: Math.log(e.p.mcap_usd) }));
+    const Q = L.filter((e) => e.bucket !== 'aside').map((e) => Object.assign(F(e), { y: e.bucket === 'comp' || e.bucket === 'nocap' ? 1 : 0 }));
+    const R = rng(A.seed), folds = new Array(Q.length);
+    Q.map((q, i) => [R(), i]).sort((a, b) => a[0] - b[0]).forEach((o, k) => { folds[o[1]] = k % 10; });
+    const absr = (r) => r.map(Math.abs), mean = (a) => a.reduce((x, v) => x + v, 0) / a.length, ys = Q.map((q) => q.y), sq = (p, y) => p.map((v, i) => (v - y[i]) ** 2);
+    const V = select(['category', '7-day growth', 'years with no token', 'chain count', 'curvature', 'placebo: slug length', 'placebo: slug hash'], ['log TVL'],
+      (t) => [absr(valueLOO(P, t)), absr(valueWF(P, t).map((w) => w.r))], (a) => Math.exp(median(a)));
+    const O = select(['years with no token', 'log TVL', '7-day growth', 'category', 'chain count', 'placebo: slug hash'], [],
+      (t) => [sq(oddsCV(Q, t, folds), ys), (({ pred, ys: y }) => sq(pred, y))(oddsWF(Q, t))], mean);
+    // final value curve, held-out bands and their honesty
+    const vb = huber(P.map((q) => row(q.f, V.terms)), P.map((q) => q.y), pens(V.terms)), loo = valueLOO(P, V.terms), wf = valueWF(P, V.terms);
+    const band = [0.1, 0.25, 0.75, 0.9].map((t) => quant(loo, t)), hit = [0, 0], past = [];
+    let tested = 0;
+    for (const w of wf) {
+      if (past.length >= 15) { tested++; const q = [0.1, 0.25, 0.75, 0.9].map((t) => quant(past, t)); if (w.r >= q[1] && w.r <= q[2]) hit[0]++; if (w.r >= q[0] && w.r <= q[3]) hit[1]++; }
+      past.push(w.r);
     }
-    const rows = [], aside = [];
-    for (const p of s.protocols) {
-      const base = { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, change_7d: p.change_7d, listed_at: p.listed_at };
-      if (hasToken(p)) { aside.push(Object.assign(base, { group: 'trades', mcap_usd: p.mcap_usd, symbol: p.symbol, reason: `Token trades: ${p.symbol || p.gecko_id}${p.mcap_usd ? ', market cap ' + money(p.mcap_usd) : ', no market cap reported'}` })); continue; }
-      if (p.symbol !== null) { aside.push(Object.assign(base, { group: 'ticker', symbol: p.symbol, reason: `Records the ${p.symbol} ticker: a product of a protocol whose token already trades` })); continue; }
-      const why = wrapperReasons(p, tokenLeads);
-      if (why.length && !wl.has(p.slug)) { aside.push(Object.assign(base, { group: 'wrapper', reason: why[0] })); continue; }
-      const sc = score(p, s.as_of, cal);
-      rows.push(Object.assign(base, {
-        segment: wl.has(p.slug) ? 'watchlist' : p.tvl_usd >= s.floor_usd ? 'off-list' : 'early',
-        flags: why, family: sc.family, age_days: sc.age, implied_value_usd: sc.implied, low_usd: sc.low, high_usd: sc.high,
-        factors: { multiple: sc.multiple, growth: sc.growth, durability: sc.durability, breadth: sc.breadth },
-        token_sibling: why.length && tokenLeads[lead(p.name)] ? tokenLeads[lead(p.name)].slug : null,
-      }));
-    }
-    rows.sort((a, b) => b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : 1));
-    const bySlug = {};
-    for (const p of s.protocols) bySlug[p.slug] = p;
-    rows.forEach((r, i) => {
-      r.rank = i + 1;
-      const l = lead(r.name), sibs = l ? rows.filter((o) => o !== r && lead(o.name) === l) : [];
-      r.siblings = sibs.map((o) => o.slug);
-      const plan = farmPlan(r, sibs, r.token_sibling ? bySlug[r.token_sibling] : null);
-      r.farm = plan.steps; r.farm_steps = plan.steps.map(stepText);
-      r.capital = plan.capital; r.hold_days = plan.hold; r.route = plan.route; r.ev_per_1k = plan.ev_per_1k;
+    // final odds, held-out quality, calibration by decile
+    const ob = logit(Q.map((q) => row(q.f, O.terms)), ys, pens(O.terms)), cv = oddsCV(Q, O.terms, folds), ow = oddsWF(Q, O.terms);
+    const base = oddsCV(Q, [], folds), bw = oddsWF(Q, []), dec = cv.map((p, i) => [p, ys[i]]).sort((a, b) => a[0] - b[0]);
+    const calib = [...Array(10)].map((_, d) => { const g = dec.slice(Math.floor((d * dec.length) / 10), Math.floor(((d + 1) * dec.length) / 10)); return [mean(g.map((x) => x[0])), mean(g.map((x) => x[1])), g.length]; });
+    const ev = { n: P.length, nq: Q.length, pos: ys.reduce((a, v) => a + v, 0), looMiss: mmiss(loo), wfMiss: mmiss(wf.map((w) => w.r)), wfFlat: mmiss(wf.map((w) => w.flat)), nwf: wf.length,
+      band, hit50: hit[0] / tested, hit80: hit[1] / tested, tested, brierCV: brier(cv, ys), brierBase: brier(base, ys), aucCV: auc(cv, ys),
+      brierWF: brier(ow.pred, ow.ys), brierWFBase: brier(bw.pred, bw.ys), aucWF: auc(ow.pred, ow.ys), nwfq: ow.ys.length, calib };
+    // ranked rows
+    const ranked = L.filter((e) => RANKED.includes(e.bucket)).map((e) => {
+      const p = e.p, f = features(p, s.as_of, ymed), route = p.chains.slice().sort((a, b) => gasOf(a) - gasOf(b))[0] || 'Ethereum';
+      return { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl: p.tvl_usd, change_7d: p.change_7d, listed_at: p.listed_at, segment: e.bucket, flags: e.flags,
+        f, kind: kindOf(p.category), family: f.fam, route, age: f.known ? Math.round(f.y * 365) : null };
     });
-    return { version: VERSION, params: P, cal, rows, aside, watchlist: s.watchlist, floor_usd: s.floor_usd, as_of: s.as_of, source: s.source };
+    const price = (r, b1, b2) => { const v = Math.exp(dot(b1, row(r.f, V.terms))), o = sig(dot(b2, row(r.f, O.terms))); return [v, o, v * o]; };
+    ranked.forEach((r) => { [r.value, r.odds] = price(r, vb, ob); r.implied = Math.max(1, Math.round(r.value * r.odds)); r.band = band.map((q) => Math.round(r.implied * Math.exp(q))); });
+    ranked.sort((a, b) => b.implied - a.implied || (a.slug < b.slug ? -1 : 1)).forEach((r, i) => { r.rank = i + 1; });
+    // bootstrap: refit both models on seeded resamples, record each row's rank
+    const ranks = ranked.map(() => []), Rb = rng(A.seed + 1), boot = [];
+    for (let b = 0; b < A.B; b++) {
+      const pi = P.map(() => P[Math.floor(Rb() * P.length)]), qi = Q.map(() => Q[Math.floor(Rb() * Q.length)]);
+      const b1 = huber(pi.map((q) => row(q.f, V.terms)), pi.map((q) => q.y), pens(V.terms)), b2 = logit(qi.map((q) => row(q.f, O.terms)), qi.map((q) => q.y), pens(O.terms));
+      boot.push(b1.concat(b2));
+      ranked.map((r, i) => [price(r, b1, b2)[2], i]).sort((x, y) => y[0] - x[0]).forEach((x, k) => ranks[x[1]].push(k + 1));
+    }
+    ranked.forEach((r, i) => { r.rankLo = Math.round(quant(ranks[i], 0.05)); r.rankHi = Math.round(quant(ranks[i], 0.95)); r.econ = farm(r); r.steps = plan(r, r.econ); });
+    const sd = vb.concat(ob).map((_, j) => { const c = boot.map((b) => b[j]), m = c.reduce((a, v) => a + v, 0) / c.length; return Math.sqrt(c.reduce((a, v) => a + (v - m) ** 2, 0) / (c.length - 1)); });
+    return { as_of: s.as_of, A, L, P, Q, V, O, vb, ob, sd, ev, rows: ranked, ymed, wf, loo };
   }
+  // Each row's implied value re-derived term by term from the printed coefficients.
+  function explain(m, r) {
+    const tv = [], to = [];
+    let i = 1, lv = m.vb[0], lo = m.ob[0];
+    for (const t of m.V.terms) { const x = TERMS[t](r.f), c = x.reduce((s, v, j) => s + v * m.vb[i + j], 0); tv.push([t, x, m.vb.slice(i, i + x.length), c]); lv += c; i += x.length; }
+    i = 1;
+    for (const t of m.O.terms) { const x = TERMS[t](r.f), c = x.reduce((s, v, j) => s + v * m.ob[i + j], 0); to.push([t, x, m.ob.slice(i, i + x.length), c]); lo += c; i += x.length; }
+    return { tv, to, value: Math.exp(lv), odds: sig(lo), implied: Math.round(Math.exp(lv) * sig(lo)) };
+  }
+  // A checksum of the board: FNV-1a over "slug:rank:implied" lines.
+  const checksum = (rows) => fnv(rows.map((r) => r.slug + ':' + r.rank + ':' + r.implied).join('\n')).toString(16).padStart(8, '0');
 
-  const api = { VERSION, PARAMS: P, FAMILY, HOUSE_CATS, WRAP_CATS, calibrate, score, build, stepText, money, pct, ageDays };
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.RadarModel = api;
+  const api = { A, POSITIONS, DROPS, FAMS, TERMS, KINDS, GAS, ledger, build, explain, farm, plan, checksum, money, features, huber, logit, row, pens, valueLOO, valueWF, oddsCV, oddsWF, brier, auc, miss, mmiss, quant, median, rng, fnv, sig, dot };
+  if (typeof module === 'object' && module.exports) module.exports = api; else root.RadarModel = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -27,46 +27,40 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export interface FarmStep {
-  t: string;
-  c: string;
-  d: string;
-}
-
-/** One ranked subject as the shared model builds it. */
+/** One ranked row as the shared model builds it (the fields the board and checks read). */
 export interface RadarRow {
   rank: number;
+  rankLo: number;
+  rankHi: number;
   slug: string;
   name: string;
   category: string | null;
   chains: string[];
-  tvl_usd: number;
+  tvl: number;
   change_7d: number | null;
   listed_at: string | null;
-  segment: 'watchlist' | 'off-list' | 'early';
-  flags: string[];
+  age: number | null;
+  segment: 'watchlist' | 'offlist' | 'early';
   family: string;
-  age_days: number | null;
-  implied_value_usd: number;
-  low_usd: number;
-  high_usd: number;
-  factors: { multiple: number; growth: number; durability: number; breadth: number };
-  token_sibling: string | null;
-  siblings: string[];
-  farm: FarmStep[];
-  farm_steps: string[];
-  capital: number;
-  hold_days: number;
+  kind: string;
   route: string;
-  ev_per_1k: number;
+  flags: string[];
+  value: number;
+  odds: number;
+  implied: number;
+  band: [number, number, number, number];
+  econ: { P: number; W: number; s: number; capture: number; gas: number; friction: number; carry: number; net: number; hours: number; perHour: number; verdict: string; breakEven: number };
+  steps: string[];
 }
 
 export interface Radar {
-  version: string;
-  params: Record<string, number>;
-  cal: { n: number; families: Record<string, { n: number; lo: number; mid: number; hi: number }> };
   rows: RadarRow[];
-  aside: { slug: string; group: 'trades' | 'ticker' | 'wrapper'; reason: string }[];
+  L: { bucket: string }[];
+  vb: number[];
+  ob: number[];
+  V: { terms: string[] };
+  O: { terms: string[] };
+  ev: Record<string, unknown>;
 }
 
 /** One row of board.json. */
@@ -75,28 +69,30 @@ export interface BoardRow {
   slug: string;
   name: string;
   implied_value_usd: number;
-  implied_range_usd: [number, number];
   token_status: 'pre-token';
   segment: RadarRow['segment'];
+  rank_range_90: [number, number];
+  launch_value_usd: number;
+  launch_odds: number;
+  implied_band_usd: { p10: number; p25: number; p75: number; p90: number };
   category: string | null;
-  value_family: string;
   chains: string[];
   tvl_usd: number;
   change_7d: number | null;
   listed_at: string | null;
-  age_days: number | null;
-  model: { multiple: number; growth: number; durability: number; breadth: number };
   flags: string[];
+  farm: { position_usd: number; weeks: number; capture_usd: number; net_usd: number; hours: number; net_per_hour_usd: number; verdict: string };
   farm_steps: string[];
 }
 
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+
 interface Model {
-  VERSION: string;
   build(s: Snapshot): Radar;
+  checksum(rows: { slug: string; rank: number; implied: number }[]): string;
 }
 
 const model = createRequire(import.meta.url)('../dashboard/model.js') as Model;
-export const MODEL_VERSION = model.VERSION;
 
 export class SnapshotError extends Error {
   constructor(message: string) {
@@ -105,7 +101,6 @@ export class SnapshotError extends Error {
   }
 }
 
-const r4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -150,20 +145,21 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     rank: r.rank,
     slug: r.slug,
     name: r.name,
-    implied_value_usd: r.implied_value_usd,
-    implied_range_usd: [r.low_usd, r.high_usd],
+    implied_value_usd: r.implied,
     token_status: 'pre-token',
     segment: r.segment,
+    rank_range_90: [r.rankLo, r.rankHi],
+    launch_value_usd: Math.round(r.value),
+    launch_odds: Math.round(r.odds * 1e4) / 1e4,
+    implied_band_usd: { p10: r.band[0], p25: r.band[1], p75: r.band[2], p90: r.band[3] },
     category: r.category,
-    value_family: r.family,
     chains: r.chains,
-    tvl_usd: r.tvl_usd,
+    tvl_usd: r.tvl,
     change_7d: r.change_7d,
     listed_at: r.listed_at,
-    age_days: r.age_days,
-    model: { multiple: r4(r.factors.multiple), growth: r4(r.factors.growth), durability: r4(r.factors.durability), breadth: r4(r.factors.breadth) },
     flags: r.flags,
-    farm_steps: r.farm_steps,
+    farm: { position_usd: r.econ.P, weeks: r.econ.W, capture_usd: r2(r.econ.capture), net_usd: r2(r.econ.net), hours: r2(r.econ.hours), net_per_hour_usd: r2(r.econ.perHour), verdict: r.econ.verdict },
+    farm_steps: r.steps,
   }));
   return { board, radar };
 }
@@ -192,8 +188,15 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   return null;
 }
 
-/** The page's data: the snapshot it recomputes from, and the board's ranks and values it checks against. */
-export function dataScript(snapshot: Snapshot, board: BoardRow[]): string {
-  const check = board.map((r) => [r.slug, r.rank, r.implied_value_usd]);
-  return `window.SNAPSHOT=${JSON.stringify(snapshot)};\nwindow.BOARD=${JSON.stringify({ version: MODEL_VERSION, rows: check })};\n`;
+/** The page's data: the snapshot it refits from, and what Node computed, for the page's self-checks. */
+export function dataScript(snapshot: Snapshot, board: BoardRow[], radar: Radar): string {
+  const node = {
+    checksum: model.checksum(board.map((r) => ({ slug: r.slug, rank: r.rank, implied: r.implied_value_usd }))),
+    rows: board.length,
+    value_terms: radar.V.terms,
+    value_coef: radar.vb,
+    odds_terms: radar.O.terms,
+    odds_coef: radar.ob,
+  };
+  return `window.SNAPSHOT=${JSON.stringify(snapshot)};\nwindow.NODE=${JSON.stringify(node)};\n`;
 }

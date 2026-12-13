@@ -1,6 +1,6 @@
 // Pre-Token Radar: a token-radar-01 entry (Node 22, standard library only).
 //
-// Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), runs the radar model in
+// Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), fits the radar model in
 // dashboard/model.js (the same script the page runs) through lib/model.ts, writes the ranked board to
 // /output/board.json and the page's data to /output/data.js, copies dashboard/ and screenshots/ to
 // /output, and last writes /output/dossier.json with the vendored make.fun library.
@@ -53,7 +53,7 @@ if (issue !== null) {
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(snapshot, board));
+writeFileSync(join(out, 'data.js'), dataScript(snapshot, board, radar));
 
 /** Copy one directory's regular files into `to`, skipping names that start with a dot. */
 function copyFiles(from: string, to: string): string[] {
@@ -86,9 +86,10 @@ for (const name of shots) {
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
-const counts = { early: 0, 'off-list': 0, watchlist: 0 };
-for (const r of radar.rows) counts[r.segment]++;
+const counts: Record<string, number> = {};
+for (const e of radar.L) counts[e.bucket] = (counts[e.bucket] ?? 0) + 1;
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${board.length} ranked (${counts.watchlist} watchlist, ${counts['off-list']} off-list, ${counts.early} early), ${radar.aside.length} set aside\n` +
+  `token radar: ${snapshot.protocols.length} protocols: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}; ${board.length} ranked\n` +
+    `token radar: value terms ${radar.V.terms.join(' + ')}; odds terms ${radar.O.terms.join(' + ')}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${pages.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
