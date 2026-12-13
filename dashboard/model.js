@@ -199,7 +199,7 @@
     const steps = [];
     const others = r.chains.length > 1 ? `; it counts TVL on ${r.chains.length} chains (${r.chains.slice(0, 4).join(', ')}${r.chains.length > 4 ? '…' : ''})` : '';
     steps.push({
-      t: `Fund a fresh wallet on ${route} with ${money(cap)} of USDC and ${money(Math.max(1, gas * (6 + weeks)))} of gas${others}. ` +
+      t: `Fund a fresh wallet on ${route} with ${money(cap)} of USDC and ${money(Math.max(5, gas * (6 + weeks)))} of gas${others}. ` +
         (route !== main ? `${main} carries most of it, but a transaction there costs about ${money(gasOf(main))}, so a ${money(cap)} position is cheaper to farm on ${route} at about ${money(gas)}.` : `${route} is where most of its TVL sits, at about ${money(gas)} a transaction.`),
       c: `${money(cap)} of capital, sized from its ${money(tvl)} TVL${age !== null && age < 90 ? ' and halved because it is under 90 days old' : ''}`, d: '10 minutes',
     });
