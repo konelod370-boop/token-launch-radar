@@ -8,7 +8,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; }
 h3 { font-size: 15px; margin-bottom: 6px; }
 .n, td.n, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .n { text-align: right; } .mute { color: var(--mute); } .sig { color: var(--sig); }
-small { color: var(--mute); font-size: 11.5px; }
+small { color: var(--mute); font-size: 12px; }
 button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--sig); outline-offset: 1px; }
@@ -38,16 +38,16 @@ button { cursor: pointer; }
 .strip span { white-space: nowrap; }
 
 .ticks { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
-.tick { padding: 7px 10px; border-left: 1px solid var(--rule); font-size: 11.5px; line-height: 1.3; } .tick:first-child { border-left: 0; }
+.tick { padding: 7px 10px; border-left: 1px solid var(--rule); font-size: 12px; line-height: 1.3; } .tick:first-child { border-left: 0; }
 .tick b { display: block; font-size: 12.5px; } .tick b::before { content: '✓ '; } .tick.fail b::before { content: '✗ '; } .tick.fail b { color: var(--sig); }
 
 table { border-collapse: collapse; width: 100%; }
-th { text-align: left; font: 600 10.5px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); padding: 6px 8px; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+th { text-align: left; font: 600 11px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); padding: 6px 8px; border-bottom: 1px solid var(--ink); white-space: nowrap; }
 td { padding: 5px 8px; border-bottom: 1px solid var(--rule); vertical-align: middle; } td small { display: block; } td.n { white-space: nowrap; }
 th.n { text-align: right; }
 .terms td:first-child { font-weight: 600; white-space: nowrap; } .terms tr.out td { color: var(--mute); } .terms tr.out td:first-child { text-decoration: line-through; font-weight: 400; }
 .k { font: 700 10.5px var(--mono); padding: 1px 6px; border: 1px solid var(--ink); } .k.in { background: var(--ink); color: #fff; }
-.note { font-size: 11.5px; color: var(--mute); margin: 4px 0 0; }
+.note { font-size: 12px; color: var(--mute); margin: 4px 0 0; }
 
 .tabs { display: flex; gap: 0; margin: 18px 0 10px; border-bottom: 1px solid var(--ink); }
 .tabs button { border: 0; background: none; padding: 7px 14px; font: 600 15px var(--serif); color: var(--mute); border-bottom: 3px solid transparent; margin-bottom: -1px; }

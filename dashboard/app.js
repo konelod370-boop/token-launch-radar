@@ -69,7 +69,7 @@
     return `<header class="mast"><div><h1>Pre-Token Radar <i>·</i> ledger</h1><p>Protocols that record no token, priced by a model fitted and tested on the snapshot itself.</p></div>
       <div class="meta">snapshot ${S.as_of} · ${S.protocols.length} protocols<br>board checksum ${M.checksum(m.rows)} · bootstrap ${m.A.B} refits, seed ${m.A.seed}</div></header>
       <p class="formula"><b>Implied value</b> = launch value × launch odds, where launch value = exp(${fmla(m.V.terms, m.vb)}) fitted on ${e.n} traded peers, and launch odds = σ(${fmla(m.O.terms, m.ob)}) fitted on ${e.nq} peers (${e.pos} record a token).</p>
-      <section class="kpis">${kv('Walk-forward miss', `×${f2(e.wfMiss)} <em>vs ×${f2(e.wfFlat)}</em>`, `median held-out miss on market cap vs a flat multiple, n=${e.nwf}`)}
+      ${st.tab === 'evidence' ? '' : `<section class="kpis">${kv('Walk-forward miss', `×${f2(e.wfMiss)} <em>vs ×${f2(e.wfFlat)}</em>`, `median held-out miss on market cap vs a flat multiple, n=${e.nwf}`)}
         ${kv('Band honesty', `${pc(e.hit50)} · ${pc(e.hit80)}`, `real caps inside P25–P75 · P10–P90 (aim 50 · 80), n=${e.tested}`)}
         ${kv('Odds Brier · AUC', `${f2(e.brierCV, 3)} <em>vs ${f2(e.brierBase, 3)}</em>`, `10-fold vs base rate; AUC ${f2(e.aucCV)} · walk-forward ${f2(e.brierWF, 3)} vs ${f2(e.brierWFBase, 3)}, AUC ${f2(e.aucWF)}`)}
         ${kv('Terms kept', `${m.V.terms.length - 1}/${m.V.table.length - 1} · ${m.O.terms.length}/${m.O.table.length - 1}`, `value candidates beyond log TVL · odds candidates; ${m.V.table.concat(m.O.table).filter((t) => /^placebo/.test(t.term) && !t.kept).length} placebos out`)}
@@ -83,7 +83,7 @@
         <div><h3>Launch value terms, in order</h3><table class="terms"><thead><tr><th>term</th><th class="n">LOO miss</th><th class="n">walk-fwd</th><th class="n">Δ loss, SE</th><th></th></tr></thead><tbody>${termRows(m.V, (v) => '×' + f2(v))}</tbody></table></div>
         <div><h3>Launch odds terms, in order</h3><table class="terms"><thead><tr><th>term</th><th class="n">10-fold Brier</th><th class="n">walk-fwd</th><th class="n">Δ loss, SE</th><th></th></tr></thead><tbody>${termRows(m.O, (v) => f2(v, 4))}</tbody></table></div>
         <div><h3>Never farm</h3><table><tbody>${worst.map((r) => `<tr data-p="${r.slug}"><td>${esc(r.name)}<small>${esc(r.category || '')}</small></td><td class="n sig">${$(econOf(r).perHour)}/h</td></tr>`).join('')}</tbody></table>
-        <p class="note">A term is kept only if both held-out losses fall by more than one standard error of the paired gain (Δ below −1). Misses are median factors on market cap.</p></div></section>`;
+        <p class="note">A term is kept only if both held-out losses fall by more than one standard error of the paired gain (Δ below −1). Misses are median factors on market cap.</p></div></section>`}`;
   }
 
   // ---- board ----
