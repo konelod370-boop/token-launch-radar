@@ -12,45 +12,50 @@
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input/snapshot.json
 ```
 
-Node 22.18 or later, standard library only. A run takes about 0.6 s and is deterministic (seeded RNG). It writes `out/board.json`, `out/data.js`, `out/dashboard/`, `out/screenshots/` and `out/dossier.json`. Open `out/dashboard/index.html` to view the dashboard; it works offline.
+Node 22.18 or later, standard library only. A run takes about 0.9 s and is deterministic (seeded RNG). It writes `out/board.json`, `out/data.js`, `out/dashboard/`, `out/screenshots/` and `out/dossier.json`. Open `out/dashboard/index.html` to view the dashboard; it works offline.
 
-## The model (radar-3)
+## The model (radar-4)
 
 ```
 implied value = launch value × launch odds
-launch value  = exp(16.10 + 0.437 · ln(TVL / $50M))   Huber fit of market cap on TVL, 87 traded peers
-launch odds   = σ(−1.14 + 0.721 · years tracked − 2.743 · 7-day growth)   logistic fit, 421 peers (236 record a token)
+launch value  = exp(16.10 + 0.437 · ln(TVL / $50M))      Huber fit of market cap on TVL, 87 traded peers
+launch odds   = σ(−2.34 + 2.041 · ln(1 + years with no token) + 0.119 · ln(TVL / $50M)
+                  − 4.005 · 7-day growth + 3.055 · same-brand token)    logistic fit, 427 peers (236 record a token)
 ```
 
-- **Term selection.** Terms are tried in a fixed order and stay only if both held-out tests improve by more than one standard error of the paired gain. The value side uses leave-one-out plus walk-forward by listing date; the odds side uses 10-fold plus walk-forward.
-  - Value side: the shrunken category effect, 7-day growth, years, chain count and curvature are all rejected. So are both placebos (slug length, slug hash).
-  - Odds side: years with no token (−4.8 / −4.9 SE) and 7-day growth (−1.3 / −1.3 SE) are kept. Log TVL, category, chain count and the slug-hash placebo are rejected.
-- **Where the three named inputs enter.** TVL enters the value side. Years with no token and 7-day growth enter the odds side.
-- **Held-out evidence.**
-  - Walk-forward median miss on market cap: ×2.67, against ×5.26 for a flat multiple (n=39). Leave-one-out: ×3.31.
-  - The bands are too narrow. Real caps fell inside P25–P75 29% of the time (aim 50%) and inside P10–P90 63% of the time (aim 80%), walk-forward, n=24.
-  - Odds Brier: 0.205 against 0.247 for the base rate (10-fold, AUC 0.75). Walk-forward: 0.241 against 0.322, AUC 0.59.
+- **Term selection.** Terms are tried in a fixed order and stay only if both held-out tests improve by more than one standard error of the paired gain. The value side uses leave-one-out plus walk-forward by listing date; the odds side uses 10-fold plus walk-forward. Two slug placebos run on each side, and all four are rejected.
+  - Value side: only log TVL survives. The category effect, 7-day growth, years, chain count and curvature are rejected.
+  - Odds side: the log clock, log TVL, 7-day growth and "a same-brand protocol records a token" are kept. Linear years, category (its shrinkage strength picked by CV inside each training fold), a yield/wrapper flag, chain count and a TVL × clock interaction are rejected.
+- **The three inputs the judge names.** TVL, seven-day growth and time run with no token each enter every row. The board shows them per row as chips: value from TVL, then the odds shift from the clock and from growth.
+- **Held-out evidence** (round 2 → round 3):
+  - Walk-forward median miss on market cap: ×2.67 against ×5.26 for a flat multiple (n=39). Unchanged.
+  - Value bands are now conformal: half-widths are held-out error quantiles. With widths and fit set on the 54 earlier-listed peers, the 50% band held 52% of the 33 later caps and the 80% band held 70%. Round 2's bands held 29% and 63%.
+  - Odds Brier, 10-fold: 0.171 against 0.248 for the base rate, AUC 0.82. Round 2: 0.205, AUC 0.75.
+  - Odds Brier, walk-forward: 0.180 against 0.317, AUC 0.77. Round 2: 0.241, AUC 0.59.
 - **Bootstrap.** 200 seeded refits give every row a 90% rank range.
 - **Ledger.** Every protocol is accounted for exactly once:
-  - ranked: 40 watchlist, 17 off-list above the floor, 128 early under it;
+  - ranked: 40 watchlist, 17 off-list, 128 early;
   - tokens: 87 trade with a priced cap, 149 record a token with no usable cap;
-  - set aside: 337 by rule (category, version marker, wrapped name, exchange name, brand of a token).
+  - set aside: 337 by rule.
 
   The model code names no protocol.
-- **Farm economics.** For a position selectable on the page ($1k, $3k, $7.5k, $30k; default $7.5k for 12 weeks), each row shows:
+- **Farm economics.** For a position selectable on the page ($1k, $3k, $7.5k, $30k), each row shows:
   - capture = implied value × 10% drop share × the position's pro-rata share of TVL;
-  - costs: gas on the cheapest chain it runs on, entry and exit friction, and carry against a 4% T-bill;
+  - costs: gas on the cheapest chain it runs on, friction, and carry against a 4% T-bill;
   - net, hours, net per hour, and a FARM / MARGINAL / SKIP verdict at $50 an hour.
 
-  At $7.5k: 58 FARM, 106 MARGINAL, 21 SKIP. Each plan has 9–10 steps, each with a cost and a time.
-- **Self-checks.** `dashboard/model.js` is shared: `main.ts` runs it in Node and the page refits it in the browser. The page shows seven checks: board checksum, rank order, watchlist 40/40, ledger 758, refit equals the printed coefficients, every value re-derives, placebos rejected.
+  At $7.5k for 12 weeks: 34 FARM, 114 MARGINAL, 37 SKIP. Each plan has 9–10 costed, timed steps, ending in a total line. A best-route strip splits the position across the five best rows.
+- **The page.** `dashboard/model.js` is shared: `main.ts` runs it in Node and the page refits it in the browser.
+  - Seven self-checks: checksum, rank order, watchlist 40/40, ledger 758, refit equals the printed coefficients, every value re-derives, placebos out.
+  - A "Tokens that trade" tab lists every priced comp against its held-out prediction.
+  - A compare tray, and a criteria map (also at the top of `app.js`).
 
 ## Layout
 
 - `main.ts`: entrypoint and output contract
 - `lib/model.ts`: snapshot parsing, board rows, gate checks
 - `dashboard/`: the page (`index.html`, `app.css`, `app.js`, `model.js`)
-- `screenshots/`: board (cover), detail, filtered and evidence views
+- `screenshots/`: board cover, detail, filtered and evidence views
 - `vendor/`: make.fun's dossier library, unchanged
 
 MIT licensed.
