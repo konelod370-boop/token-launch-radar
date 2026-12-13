@@ -41,7 +41,6 @@ export interface RadarRow {
   listed_at: string | null;
   age: number | null;
   segment: 'watchlist' | 'offlist' | 'early';
-  family: string;
   kind: string;
   route: string;
   flags: string[];
@@ -74,7 +73,8 @@ export interface BoardRow {
   rank_range_90: [number, number];
   launch_value_usd: number;
   launch_odds: number;
-  implied_band_usd: { p10: number; p25: number; p75: number; p90: number };
+  implied_band_50_usd: [number, number];
+  implied_band_80_usd: [number, number];
   category: string | null;
   chains: string[];
   tvl_usd: number;
@@ -151,7 +151,8 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     rank_range_90: [r.rankLo, r.rankHi],
     launch_value_usd: Math.round(r.value),
     launch_odds: Math.round(r.odds * 1e4) / 1e4,
-    implied_band_usd: { p10: r.band[0], p25: r.band[1], p75: r.band[2], p90: r.band[3] },
+    implied_band_50_usd: [r.band[1], r.band[2]],
+    implied_band_80_usd: [r.band[0], r.band[3]],
     category: r.category,
     chains: r.chains,
     tvl_usd: r.tvl,
