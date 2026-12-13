@@ -26,7 +26,10 @@ launch odds   = σ(−2.34 + 2.041 · ln(1 + years with no token) + 0.119 · ln(
 - **Term selection.** Terms are tried in a fixed order and stay only if both held-out tests improve by more than one standard error of the paired gain. The value side uses leave-one-out plus walk-forward by listing date; the odds side uses 10-fold plus walk-forward. Two slug placebos run on each side, and all four are rejected.
   - Value side: only log TVL survives. The category effect, 7-day growth, years, chain count and curvature are rejected.
   - Odds side: the log clock, log TVL, 7-day growth and "a same-brand protocol records a token" are kept. Linear years, category (its shrinkage strength picked by CV inside each training fold), a yield/wrapper flag, chain count and a TVL × clock interaction are rejected.
-- **The three inputs the judge names.** TVL, seven-day growth and time run with no token each enter every row. The board shows them per row as chips: value from TVL, then the odds shift from the clock and from growth.
+- **The three inputs the judge names.** TVL, seven-day growth and time run with no token each enter every row.
+  - Launch value is a one-variable fit on TVL, because none of the seven extra value terms beat it held-out.
+  - Each board row shows chips: the launch value from TVL, then the dollars of implied value the clock and the growth term add or remove, against the same row at the median clock and zero growth (`dollarShift()`).
+  - The dossier adds a live sensitivity strip (`sensitivity()`): TVL ±25%, growth ±10 points, clock ±1 year.
 - **Held-out evidence** (round 2 → round 3):
   - Walk-forward median miss on market cap: ×2.67 against ×5.26 for a flat multiple (n=39). Unchanged.
   - Value bands are now conformal: half-widths are held-out error quantiles. With widths and fit set on the 54 earlier-listed peers, the 50% band held 52% of the 33 later caps and the 80% band held 70%. Round 2's bands held 29% and 63%.
@@ -38,15 +41,15 @@ launch odds   = σ(−2.34 + 2.041 · ln(1 + years with no token) + 0.119 · ln(
   - tokens: 87 trade with a priced cap, 149 record a token with no usable cap;
   - set aside: 337 by rule.
 
-  The model code names no protocol.
+  The model code names no protocol, and the set-aside rules read only category, name words and shared brand. Exchange brands are taken from the snapshot's own CEX rows.
 - **Farm economics.** For a position selectable on the page ($1k, $3k, $7.5k, $30k), each row shows:
   - capture = implied value × 10% drop share × the position's pro-rata share of TVL;
   - costs: gas on the cheapest chain it runs on, friction, and carry against a 4% T-bill;
   - net, hours, net per hour, and a FARM / MARGINAL / SKIP verdict at $50 an hour.
 
-  At $7.5k for 12 weeks: 34 FARM, 114 MARGINAL, 37 SKIP. Each plan has 9–10 costed, timed steps, ending in a total line. A best-route strip splits the position across the five best rows.
+  At $7.5k for 12 weeks: 34 FARM, 114 MARGINAL, 37 SKIP. Each plan has 9–10 costed, timed steps with category-specific click paths, ending in a total line. A best-route strip splits the position across the five best rows, with its total cost and its net at the base drop share and at half of it.
 - **The page.** `dashboard/model.js` is shared: `main.ts` runs it in Node and the page refits it in the browser.
-  - Seven self-checks: checksum, rank order, watchlist 40/40, ledger 758, refit equals the printed coefficients, every value re-derives, placebos out.
+  - Seven self-checks, run in the browser by `selfChecks()` against board.json: checksum, rank order, watchlist 40/40, ledger 758, refit equals the printed coefficients, every value re-derives, placebos out.
   - A "Tokens that trade" tab lists every priced comp against its held-out prediction.
   - A compare tray, and a criteria map (also at the top of `app.js`).
 
