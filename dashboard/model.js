@@ -11,7 +11,6 @@
   const HOUSE = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
   const WRAPS = ['Cross Chain Bridge', 'Anchor BTC', 'Decentralized BTC', 'Stablecoin Wrapper'];
   const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/, WRAPWORD = /\b(wrapped|staked|staking)\b/i, LST = /\bst[A-Z]{3,}\b/;
-  const EXCHANGE = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/;
   const STOP = ['the', 'project', 'network', 'protocol', 'finance', 'capital', 'labs', 'dao', 'money', 'stable'];
   const FAMILY = {
     credit: ['Lending', 'CDP', 'CDP Manager', 'Uncollateralized Lending', 'Collateral Management'],
@@ -106,18 +105,15 @@
       const tr = o.always.concat(o.dated.slice(0, k)), i = o.dated[k];
       const b = huber(tr.map((j) => row(P[j].f, terms)), tr.map((j) => P[j].y), pen);
       const flat = median(tr.map((j) => P[j].y - P[j].f.l));
-      out.push({ i, r: P[i].y - dot(b, row(P[i].f, terms)), flat: P[i].y - P[i].f.l - flat });
+      out.push({ r: P[i].y - dot(b, row(P[i].f, terms)), flat: P[i].y - P[i].f.l - flat });
     }
     return out;
   }
   // ---- launch odds: held-out tests ----
   const brier = (p, y) => p.reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / p.length;
-  function auc(p, y) {
-    const idx = p.map((v, i) => i).sort((a, b) => p[a] - p[b]); let r = 0, n1 = 0, k = 0;
-    while (k < idx.length) { let j = k; while (j + 1 < idx.length && p[idx[j + 1]] === p[idx[k]]) j++; for (let m = k; m <= j; m++) if (y[idx[m]]) { r += (k + j) / 2 + 1; n1++; } k = j + 1; }
-    const n0 = y.length - n1; return (r - (n1 * (n1 + 1)) / 2) / (n1 * n0);
-  }
-  // Category shrinkage strength, picked by 3-fold CV inside the training rows it is given, never the test rows.
+  // AUC: the share of (token, no-token) pairs the score orders correctly, ties counting half.
+  function auc(p, y) { let s = 0, n = 0; p.forEach((a, i) => { if (y[i]) p.forEach((b, j) => { if (!y[j]) { s += a > b ? 1 : a === b ? 0.5 : 0; n++; } }); }); return s / n; }
+  // Category shrinkage, picked by 3-fold CV inside the training rows only.
   function pickLambda(T, terms) {
     let best = 1, bs = Infinity;
     for (const lam of [1, 4, 16]) {
@@ -150,8 +146,8 @@
     }
     return { pred, ys };
   }
-  // Forward selection in a fixed order. score(terms) gives per-point held-out losses for two tests;
-  // a term stays only if, in BOTH tests, the paired gain beats one standard error of that gain.
+  // Forward selection in a fixed order: a term stays only if, in both held-out tests, its paired
+  // per-point gain beats one standard error.
   function gain(a, b) { const d = a.map((v, i) => b[i] - v), m = d.reduce((s, v) => s + v, 0) / d.length; const sd = Math.sqrt(d.reduce((s, v) => s + (v - m) ** 2, 0) / (d.length - 1)); return { m, se: sd / Math.sqrt(d.length) }; }
   function select(cands, base, score, show) {
     let cur = base.slice(), s = score(cur); const table = [{ term: base.length ? base.join(' + ') : 'base rate', a: show(s[0]), b: show(s[1]), kept: true, base: true }];
@@ -164,7 +160,7 @@
 
   // ---- the ledger: every protocol exactly once ----
   function ledger(s) {
-    const wl = new Set(s.watchlist), tok = {};
+    const wl = new Set(s.watchlist), tok = {}, cex = new Set(s.protocols.filter((p) => p.category === 'CEX').map((p) => lead(p.name)).filter(Boolean));
     for (const p of s.protocols) if (hasToken(p)) { const l = lead(p.name); if (l && (!tok[l] || tok[l].tvl_usd < p.tvl_usd)) tok[l] = p; }
     return s.protocols.map((p) => {
       const why = [], code = [];
@@ -173,7 +169,7 @@
       else if (HOUSE.includes(p.category) || WRAPS.includes(p.category)) add('category', p.category + ': wraps a traded asset');
       if (VERSIONED.test(p.name)) add('version', 'versioned release');
       if (WRAPWORD.test(p.name) || LST.test(p.name)) add('name', 'wrapped or staked asset');
-      if (EXCHANGE.test(p.name)) add('exchange', "starts with an exchange's name");
+      if (p.category !== 'CEX' && cex.has(lead(p.name))) add('exchange', "shares a CEX row's brand");
       const t = !hasToken(p) && lead(p.name) && tok[lead(p.name)];
       const sib = t && t.slug !== p.slug ? 'brand of ' + t.name + ' (' + (t.symbol || t.gecko_id) + ')' : null;
       let bucket;
@@ -192,15 +188,15 @@
   const gasOf = (c) => (c in GAS ? GAS[c] : 0.05);
   // kind: [categories, friction (entry+exit share of position), assumed own yield a year, hours a week, KYC hours, core move, second move]
   const KINDS = {
-    curator: [FAMILY.curation, 0.001, 0.045, 0.1, 0, 'Deposit {P} USDC into the deepest stablecoin vault {n} curates on {ch}, picked by deposits, not APY', 'Move {q} into a second {n} vault (ETH or BTC) so the wallet shows two strategies'],
-    credit: [FAMILY.credit.filter((c) => !/CDP/.test(c)), 0.001, 0.04, 0.15, 0, 'Supply {P} USDC to {n} on {ch} as collateral', 'Borrow {q} of another stablecoin at 25% LTV (health factor near 3) and supply it back'],
-    cdp: [['CDP', 'CDP Manager'], 0.003, 0.03, 0.15, 0, 'Lock {P} of collateral in {n} on {ch} and mint {h} of its stablecoin (250% ratio)', 'Put the {h} in its stability pool or savings module; top up below 200%'],
-    dex: [['Dexs'], 0.006, 0.03, 0.25, 0, 'LP {P} into the deepest stable or major pair on {n} ({ch}) in a ±5% range', 'Swap {q} out and back through {n} weekly to show volume too'],
-    perp: [['Derivatives', 'Options', 'Interest Rate Derivatives'], 0.004, 0, 0.5, 0, 'Deposit {P} USDC margin on {n} ({ch}) and quote limit orders at maker fees', 'Run {v} of delta-neutral notional a week (long here, short elsewhere)'],
-    predict: [['Prediction Market', 'OTC Marketplace'], 0.01, 0, 0.5, 1, 'Fund {n} with {P} USDC on {ch} across 4-5 liquid markets resolving inside {W} weeks', 'Rest limit orders on two markets instead of crossing the spread; trade weekly'],
-    yield: [FAMILY.yield, 0.002, 0.05, 0.1, 0, 'Mint or deposit {P} into the main yield product of {n} on {ch}; stake it if it can be staked', 'Read the redemption cooldown first; keep {q1} liquid for exits'],
-    rwa: [['RWA', 'Crypto Card Issuer', 'Payments'], 0.003, 0.04, 0.1, 1, 'Pass the KYC of {n} and subscribe or load {P} on {ch}', 'Hold the asset in your own wallet and use it monthly so the account stays active'],
-    stake: [['Staking Pool', 'Restaking', 'Collateral Markets', 'Chain', 'Insurance', 'Privacy'], 0.002, 0.03, 0.1, 0, 'Stake or deposit {P} through {n} on {ch}; keep the receipt token in the wallet', 'Pick an operator under 10% commission; note the unbonding period'],
+    curator: [FAMILY.curation, 0.001, 0.045, 0.1, 0, 'In the vault list of {n} filter to {ch}, sort by deposits, deposit {P} USDC in the top stablecoin vault', 'Put {q} in its largest ETH or BTC vault so the wallet holds two strategies'],
+    credit: [FAMILY.credit.filter((c) => !/CDP/.test(c)), 0.001, 0.04, 0.15, 0, 'In the {ch} market of {n} Supply {P} USDC and switch on collateral', 'Borrow {q} of another stablecoin (25% LTV, health factor near 3) and Supply it'],
+    cdp: [['CDP', 'CDP Manager'], 0.003, 0.03, 0.15, 0, 'Open a vault on {n} ({ch}), lock {P} of collateral, mint {h} of its stablecoin (250% ratio)', 'Deposit the {h} in its stability pool; add collateral if the ratio nears 200%'],
+    dex: [['Dexs'], 0.006, 0.03, 0.25, 0, 'In the Pools tab of {n} ({ch}) add {P} to the deepest stable or major pair, ±5% range', 'Each week swap {q} out and back on {n} so the wallet shows volume'],
+    perp: [['Derivatives', 'Options', 'Interest Rate Derivatives'], 0.004, 0, 0.5, 0, 'Deposit {P} USDC margin on {n} ({ch}); place post-only limit orders on its top market', 'Trade {v} of notional a week delta-neutral: long here, short elsewhere'],
+    predict: [['Prediction Market', 'OTC Marketplace'], 0.01, 0, 0.5, 1, 'Deposit {P} USDC on {n} ({ch}); buy 4-5 liquid markets resolving within {W} weeks', 'Bid at the mid with limit orders, not across the spread; re-quote weekly'],
+    yield: [FAMILY.yield, 0.002, 0.05, 0.1, 0, 'On the deposit page of {n} ({ch}) put in {P}; stake the receipt token if a stake tab exists', 'Read the cooldown on the withdraw tab; keep {q1} outside for exits'],
+    rwa: [['RWA', 'Crypto Card Issuer', 'Payments'], 0.003, 0.04, 0.1, 1, 'Complete the KYC of {n}, then subscribe or load {P} on {ch} from its fund or card page', 'Hold the asset in your own wallet; use it monthly to stay active'],
+    stake: [['Staking Pool', 'Restaking', 'Collateral Markets', 'Chain', 'Insurance', 'Privacy'], 0.002, 0.03, 0.1, 0, 'On the staking page of {n} ({ch}) pick an operator under 10% commission, stake {P}', 'Note the unbonding period on the confirm screen; keep the receipt token'],
   };
   const kindOf = (c) => Object.keys(KINDS).find((k) => KINDS[k][0].includes(c)) || 'yield';
   const money = (x) => { const a = Math.abs(x), s = x < 0 ? '-$' : '$'; return a >= 1e9 ? s + (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? s + (a / 1e6).toFixed(1) + 'M' : a >= 1e4 ? s + Math.round(a / 1e3) + 'K' : a >= 100 ? s + Math.round(a).toLocaleString('en-US') : s + a.toFixed(2); };
@@ -220,27 +216,29 @@
 
   // The farm plan: 9 or 10 steps, each with an action, a dollar cost and a time; the last is the total.
   function plan(r, e) {
+    const $ = money;
     const k = KINDS[r.kind], g = gasOf(r.route), P = e.P, n = r.name, main = r.chains[0], c7 = r.change_7d, pct = (x) => Math.round(x * 100) + '%';
-    const fill = (t) => t.replace(/\{(\w+)\}/g, (_, v) => ({ P: money(P), q: money(P / 4), h: money(P * 0.4), q1: money(P * 0.1), v: money(P * 5), W: e.W, n, ch: r.route })[v]);
+    const fill = (t) => t.replace(/\{(\w+)\}/g, (_, v) => ({ P: $(P), q: $(P / 4), h: $(P * 0.4), q1: $(P * 0.1), v: $(P * 5), W: e.W, n, ch: r.route })[v]);
     const step = (t, c, d) => `${t}. Cost: ${c}. Time: ${d}.`, costs = e.gas + e.friction + e.carry, stop = Math.min(-15, Math.round((c7 || 0) - 15));
     const out = [
-      step(`Fund a fresh wallet on ${r.route} with ${money(P)} USDC: the cheapest of its ${r.chains.length} chain${r.chains.length > 1 ? 's' : ''} by the gas table at ${money(g)} a transaction${main !== r.route ? ' against ' + money(gasOf(main)) + ' on ' + main : ''}; ${e.tx} transactions over the plan`, `${money(Math.max(5, g * e.tx))} gas float, bridge fee extra`, '15 min'),
-      step(fill(k[5]), `${money(P)} in, ${money(e.friction / 2)} entry friction, ${money(2 * g)} gas`, k[4] ? k[4] + ' h KYC, then 15 min' : '15 min'),
-      step(fill(k[6]), `${money(2 * g)} gas`, '10 min'),
+      step(`Fund a fresh wallet on ${r.route} with ${$(P)} USDC: ${r.chains.length > 1 ? `the cheapest of its ${r.chains.length} chains by the gas table` : 'its only chain'}, at ${$(g)} a transaction${main !== r.route ? ' against ' + $(gasOf(main)) + ' on ' + main : ''}; ${e.tx} transactions over the plan`, `${$(Math.max(5, g * e.tx))} gas float, bridge fee extra`, '15 min'),
+      step(fill(k[5]), `${$(P)} in, ${$(e.friction / 2)} entry friction, ${$(2 * g)} gas`, k[4] ? k[4] + ' h KYC, then 15 min' : '15 min'),
+      step(fill(k[6]), `${$(2 * g)} gas`, '10 min'),
       c7 === null ? step(`No 7-day change is reported: read two weeks of TVL for ${n} before entering`, '$0', '5 min')
-        : c7 <= -10 ? step(`TVL fell ${(-c7).toFixed(1)}% in 7 days to ${money(r.tvl)}: put in ${money(P / 2)} now and ${money(P / 2)} in 7 days only if TVL holds above ${money(r.tvl * 0.9)}`, `${money(2 * g)} for the second deposit`, '7 days')
-        : step(`TVL ${c7 >= 0 ? 'rose ' + c7.toFixed(1) : 'slipped ' + (-c7).toFixed(1)}% in 7 days to ${money(r.tvl)}: ${c7 >= 10 ? 'a fixed points pool is split more ways each week, so enter the full ' + money(P) + ' now' : 'enter the full ' + money(P) + ' at once'}`, '$0', 'today'),
-      step(`Weekly for ${e.W} weeks: one claim, compound or re-quote on ${r.route}, ${e.W} transactions in all`, `${money(g * e.W)} gas in total`, `${hrs(k[3])} a week, ${hrs(k[3] * e.W)} in all`),
-      step(`Carry: ${money(P)} for ${e.W} weeks at an assumed ${(k[2] * 100).toFixed(1)}% own yield (${r.kind} positions) against a ${(A.tbill * 100).toFixed(1)}% T-bill, plus entry and exit friction`, `${cost(e.carry, 'carry')}, ${money(e.friction)} friction`, `${e.W} weeks`),
-      step(`Break-even: at ${money(P)} the drop must reach ${e.dropBE <= 0 ? '0% (yield covers costs)' : e.dropBE > 1 ? 'more than 100% of the token, so it cannot' : (e.dropBE * 100).toFixed(2) + '% of the token'}; at a ${pct(e.s)} drop the smallest position that pays is ${isFinite(e.breakEven) ? money(e.breakEven) : 'none'}`, '$0', '5 min'),
-      step(`Exit trigger: withdraw if TVL falls below ${money(r.tvl * 0.7)} (30% under today's ${money(r.tvl)}) or the 7-day change drops below ${stop}% (today ${c7 === null ? 'n/a' : c7.toFixed(1) + '%'})`, `${money(2 * g + e.friction / 2)} to exit`, '15 min'),
-      step(`Total: capture ${money(e.capture)} (implied ${money(r.implied)} x ${pct(e.s)} drop x ${((100 * P) / (r.tvl + P)).toPrecision(2)}% of TVL) ${costs < 0 ? 'plus ' + money(-costs) + ' of yield above costs' : 'less ' + money(costs) + ' costs'} = net ${money(e.net)} over ${hrs(e.hours)}, ${money(e.perHour)} an hour: ${e.verdict} at the $${A.hurdle}/h hurdle`, cost(costs, 'all-in'), hrs(e.hours)),
+        : c7 <= -10 ? step(`TVL fell ${(-c7).toFixed(1)}% in 7 days to ${$(r.tvl)}: put in ${$(P / 2)} now and ${$(P / 2)} in 7 days only if TVL holds above ${$(r.tvl * 0.9)}`, `${$(2 * g)} for the second deposit`, '7 days')
+        : c7 >= 10 ? step(`TVL rose ${c7.toFixed(1)}% in 7 days to ${$(r.tvl)}: a fixed points pool is split more ways each week, so make the step-2 deposit today in full rather than staging it`, '$0 beyond step 2', '0 min extra')
+        : step(`TVL moved ${c7.toFixed(1)}% in 7 days, so one deposit in step 2 is enough; set a weekly reminder to compare TVL with today's ${$(r.tvl)} for the exit test in step 8`, '$0', '5 min'),
+      step(`Weekly for ${e.W} weeks: one claim, compound or re-quote on ${r.route}, ${e.W} transactions in all`, `${$(g * e.W)} gas in total`, `${hrs(k[3])} a week, ${hrs(k[3] * e.W)} in all`),
+      step(`Carry: ${$(P)} for ${e.W} weeks at an assumed ${(k[2] * 100).toFixed(1)}% own yield (${r.kind} positions) against a ${(A.tbill * 100).toFixed(1)}% T-bill, plus entry and exit friction`, `${cost(e.carry, 'carry')}, ${$(e.friction)} friction`, `${e.W} weeks`),
+      step(`Break-even: ${e.dropBE <= 0 ? `the assumed yield beats the T-bill by ${$(-e.carry)}, more than the ${$(e.gas + e.friction)} of gas and friction, so any drop pays at ${$(P)}` : `at ${$(P)} the drop must reach ${e.dropBE > 1 ? 'over 100% of the token, so it cannot pay' : (e.dropBE * 100).toFixed(2) + '% of the token'}`}; at a ${pct(e.s)} drop the smallest position that pays is ${isFinite(e.breakEven) ? $(e.breakEven) : 'none'}`, '$0', '5 min'),
+      step(`Exit trigger: withdraw if TVL falls below ${$(r.tvl * 0.7)} (30% under today's ${$(r.tvl)}) or the 7-day change drops below ${stop}% (today ${c7 === null ? 'n/a' : c7.toFixed(1) + '%'})`, `${$(2 * g + e.friction / 2)} to exit`, '15 min'),
+      step(`Total: capture ${$(e.capture)} (implied ${$(r.implied)} x ${pct(e.s)} drop x ${((100 * P) / (r.tvl + P)).toPrecision(2)}% of TVL) ${costs < 0 ? 'plus ' + $(-costs) + ' of yield above costs' : 'less ' + $(costs) + ' costs'} = net ${$(e.net)} over ${hrs(e.hours)}, ${$(e.perHour)} an hour: ${e.verdict} at the $${A.hurdle}/h hurdle`, cost(costs, 'all-in'), hrs(e.hours)),
     ];
     if (r.flags.length) out.splice(8, 0, step(`Caution: ${r.flags.join('; ')}; rewards may come in an existing token, so treat the capture as an upper bound`, '$0', '5 min'));
     return out;
   }
 
-  // ---- the whole radar: fits, tests, bands, odds, bootstrap ranks, economics ----
+  // ---- the radar: fits, tests, bands, odds, bootstrap ranks, economics ----
   function build(s) {
     const L = ledger(s), known = s.protocols.filter((p) => p.listed_at).map((p) => (Date.parse(s.as_of) - Date.parse(p.listed_at)) / 864e5 / 365);
     const toks = {};
@@ -259,8 +257,7 @@
     const vb = huber(P.map((q) => row(q.f, V.terms)), P.map((q) => q.y), pens(V.terms)), loo = valueLOO(P, V.terms), wf = valueWF(P, V.terms);
     // Conformal bands: half-widths are the 50% and 80% quantiles of held-out absolute log errors.
     const width = (r) => [quant(absr(r), 0.5), quant(absr(r), 0.8)], band = width(loo);
-    // Honesty test on a split that did not set the width: widths and fit from the earlier-listed
-    // half (plus undated peers), coverage measured on the later-listed half.
+    // Coverage test: widths and fit from the earlier-listed half, coverage on the later half.
     const o = walkOrder(P), cut = Math.ceil(o.dated.length / 2), C = o.always.concat(o.dated.slice(0, cut)).map((i) => P[i]), T = o.dated.slice(cut).map((i) => P[i]);
     const cw = width(valueLOO(C, V.terms)), cb = huber(C.map((q) => row(q.f, V.terms)), C.map((q) => q.y), pens(V.terms));
     const te = T.map((q) => Math.abs(q.y - dot(cb, row(q.f, V.terms)))), cover = cw.map((w) => te.filter((v) => v <= w).length / te.length);
@@ -279,7 +276,7 @@
     const price = (r, b1, b2) => { const v = Math.exp(dot(b1, row(r.f, V.terms))), o = sig(dot(b2, row(r.f, O.terms))); return [v, o, v * o]; };
     ranked.forEach((r) => { [r.value, r.odds] = price(r, vb, ob); r.implied = Math.max(1, Math.round(r.value * r.odds)); r.band = [-band[1], -band[0], band[0], band[1]].map((q) => Math.round(r.implied * Math.exp(q))); });
     ranked.sort((a, b) => b.implied - a.implied || (a.slug < b.slug ? -1 : 1)).forEach((r, i) => { r.rank = i + 1; });
-    // bootstrap: refit both models on seeded resamples, record each row's rank
+    // bootstrap: refit both models on seeded resamples, record each rank
     const ranks = ranked.map(() => []), Rb = rng(A.seed + 1), boot = [];
     for (let b = 0; b < A.B; b++) {
       const pi = P.map(() => P[Math.floor(Rb() * P.length)]), qi = Q.map(() => Q[Math.floor(Rb() * Q.length)]);
@@ -293,12 +290,9 @@
   }
   // Each row's implied value re-derived term by term from the printed coefficients.
   function explain(m, r) {
-    const tv = [], to = [];
-    let i = 1, lv = m.vb[0], lo = m.ob[0];
-    for (const t of m.V.terms) { const x = TERMS[t](r.f), c = x.reduce((s, v, j) => s + v * m.vb[i + j], 0); tv.push([t, x, m.vb.slice(i, i + x.length), c]); lv += c; i += x.length; }
-    i = 1;
-    for (const t of m.O.terms) { const x = TERMS[t](r.f), c = x.reduce((s, v, j) => s + v * m.ob[i + j], 0); to.push([t, x, m.ob.slice(i, i + x.length), c]); lo += c; i += x.length; }
-    return { tv, to, value: Math.exp(lv), odds: sig(lo), implied: Math.round(Math.exp(lv) * sig(lo)) };
+    const parts = (terms, b) => { let i = 1; return terms.map((t) => { const x = TERMS[t](r.f), w = b.slice(i, (i += x.length)); return [t, x, w, x.reduce((s, v, j) => s + v * w[j], 0)]; }); };
+    const tv = parts(m.V.terms, m.vb), to = parts(m.O.terms, m.ob), sum = (a, b0) => a.reduce((s, x) => s + x[3], b0), v = Math.exp(sum(tv, m.vb[0])), o = sig(sum(to, m.ob[0]));
+    return { tv, to, value: v, odds: o, implied: Math.round(v * o) };
   }
   // A checksum of the board: FNV-1a over "slug:rank:implied" lines.
   const checksum = (rows) => fnv(rows.map((r) => r.slug + ':' + r.rank + ':' + r.implied).join('\n')).toString(16).padStart(8, '0');
