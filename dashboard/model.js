@@ -53,6 +53,7 @@
     if (a >= 100) return s + '$' + commas(a);
     return s + '$' + a.toFixed(2).replace(/\.00$/, '');
   }
+  const poss = (n) => (/s$/i.test(n) ? n + "'" : n + "'s");
   const pct = (x, d) => (x > 0 ? '+' : '') + x.toFixed(d === undefined ? 1 : d) + '%';
   const lead = (name) => {
     const w = name.toLowerCase().split(/[\s\-]+/)[0];
@@ -131,19 +132,19 @@
     const P2 = (t, c2, d) => ({ t, c: c2, d });
     switch (kindOf(r.category)) {
       case 'curator': return [
-        P2(`Deposit ${M(c)} of USDC into ${n}'s largest stablecoin vault on ${ch}: sort its vault list by deposits and take the deepest, not the highest APY, since curator vaults with the most TVL carry the least strategy risk.`, `${M(c)} of capital and about ${gas2} of gas (approve and deposit)`, '10 minutes'),
+        P2(`Deposit ${M(c)} of USDC into ${poss(n)} largest stablecoin vault on ${ch}: sort its vault list by deposits and take the deepest, not the highest APY, since curator vaults with the most TVL carry the least strategy risk.`, `${M(c)} of capital and about ${gas2} of gas (approve and deposit)`, '10 minutes'),
         x.second ? P2(`Move ${M(c * 0.25)} of it into a second ${n} vault on ${x.second}: it allocates on ${r.chains.length} chains, and multi-chain users are a common eligibility filter.`, `about ${M(2 * gasOf(x.second))} of gas`, '10 minutes')
           : P2(`Add ${M(c * 0.25)} to a second ${n} vault holding ETH or BTC, so the wallet shows more than one of its strategies.`, `${M(c * 0.25)} of capital and ${gas2} of gas`, '10 minutes')];
       case 'credit': return r.category === 'Uncollateralized Lending' ? [
-        P2(`Supply ${M(c)} of USDC to ${n}'s credit pool on ${ch}; unsecured lenders pay more because a borrower default is not backed by collateral, so size this as risk capital.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
+        P2(`Supply ${M(c)} of USDC to ${poss(n)} credit pool on ${ch}; unsecured lenders pay more because a borrower default is not backed by collateral, so size this as risk capital.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
         P2(`Read the pool's borrower list and withdrawal queue before depositing: note the notice period so the exit rule below is realistic.`, 'nothing', '15 minutes')] : [
         P2(`Supply ${M(c)} of USDC to ${n} on ${ch} and enable it as collateral.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
         P2(`Borrow ${M(c * 0.25)} of a second stablecoin against it (25% loan-to-value keeps the health factor near 3) and supply that back: lending points usually count both supply and borrow.`, `about ${M(c * 0.25 * 0.08 * x.hold / 365)} of interest over ${x.hold} days at 8% APR`, '10 minutes')];
       case 'cdp': return [
         P2(`Lock ${M(c)} of collateral in ${n} on ${ch} and mint ${M(c * 0.4)} of its stablecoin: a 250% collateral ratio leaves a wide margin above liquidation.`, `${M(c)} of collateral, ${gas2} of gas and the mint fee`, '15 minutes'),
-        P2(`Deposit the minted ${M(c * 0.4)} in ${n}'s stability pool or savings module, where minted supply usually earns its points; top the collateral up if the ratio falls under 200%.`, `about ${M(x.gas)} of gas`, '5 minutes, then a weekly ratio check')];
+        P2(`Deposit the minted ${M(c * 0.4)} in ${poss(n)} stability pool or savings module, where minted supply usually earns its points; top the collateral up if the ratio falls under 200%.`, `about ${M(x.gas)} of gas`, '5 minutes, then a weekly ratio check')];
       case 'dex': return [
-        P2(`Provide ${M(c)} of liquidity to ${n}'s deepest stablecoin or major pair on ${ch}; if pools are concentrated, set a range of about ±5% so the position stays in range and earns.`, `${M(c)} of capital and about ${M(3 * x.gas)} of gas (two approvals and the deposit)`, '15 minutes'),
+        P2(`Provide ${M(c)} of liquidity to ${poss(n)} deepest stablecoin or major pair on ${ch}; if pools are concentrated, set a range of about ±5% so the position stays in range and earns.`, `${M(c)} of capital and about ${M(3 * x.gas)} of gas (two approvals and the deposit)`, '15 minutes'),
         P2(`Swap ${M(Math.max(100, c / 2))} through ${n} once a week, out and back, so the wallet shows trading volume as well as liquidity.`, `about ${M(Math.max(100, c / 2) * 0.006 * wk + 2 * x.gas * wk)} in fees and gas over ${wk} weeks`, '5 minutes a week')];
       case 'perp': return [
         P2(`Deposit ${M(c)} of USDC margin on ${n} (${ch}) and trade with limit (maker) orders, which cost less than market orders and earn most perp points programs' maker credit.`, `${M(c)} of margin and ${gas2} of gas`, '15 minutes'),
@@ -155,10 +156,10 @@
         P2(`Put ${M(c * 0.8)} in a fixed-rate (PT) position on ${n} on ${ch} and hold it to maturity: the fixed yield covers the plan's gas.`, `${M(c * 0.8)} of capital and ${gas2} of gas`, '10 minutes'),
         P2(`Buy ${M(c * 0.2)} of yield tokens (YT) on ${n}: a YT carries the points of the full underlying for a fraction of its price, so it multiplies points exposure.`, `${M(c * 0.2)}, which decays to zero by maturity`, '5 minutes')];
       case 'yield': return [
-        P2(`Mint or deposit ${M(c)} into ${n}'s main yield product on ${ch} and, if it offers a staked or savings version, stake it there.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Read ${n}'s withdrawal terms before committing: basis and synthetic-dollar products often hold redemptions for a cooldown, so keep ${M(c * 0.1)} liquid elsewhere for gas and emergencies.`, 'nothing', '10 minutes')];
+        P2(`Mint or deposit ${M(c)} into ${poss(n)} main yield product on ${ch} and, if it offers a staked or savings version, stake it there.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
+        P2(`Read ${poss(n)} withdrawal terms before committing: basis and synthetic-dollar products often hold redemptions for a cooldown, so keep ${M(c * 0.1)} liquid elsewhere for gas and emergencies.`, 'nothing', '10 minutes')];
       case 'rwa': return [
-        P2(`Complete ${n}'s onboarding (RWA issuers usually ask for KYC and sometimes a minimum ticket) and subscribe ${M(c)} on ${ch}.`, `${M(c)} of capital, ${gas2} of gas, KYC usually free`, '1 to 3 days for KYC, then 10 minutes'),
+        P2(`Complete ${poss(n)} onboarding (RWA issuers usually ask for KYC and sometimes a minimum ticket) and subscribe ${M(c)} on ${ch}.`, `${M(c)} of capital, ${gas2} of gas, KYC usually free`, '1 to 3 days for KYC, then 10 minutes'),
         P2(`Keep the token in your own wallet, not an exchange, and if a lending market on ${ch} lists it as collateral, supply it there for a second activity record.`, `about ${M(x.gas)} of gas`, '10 minutes')];
       case 'stake': return [
         P2(`Stake ${M(c)} of the native asset through ${n} on ${ch} and keep the receipt token in the same wallet.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
@@ -167,10 +168,10 @@
         P2(`Bridge ${M(c)} to ${ch} through its official bridge and keep 10% of it as the chain's gas token.`, `${M(c)} of capital and the bridge fee, usually under ${M(Math.max(1, x.gas * 4))}`, '20 minutes'),
         P2(`Use three of ${ch}'s own apps each week (a swap, a lend and a liquidity deposit): chain-level programs count distinct apps and active weeks.`, `about ${M(3 * x.gas * wk)} of gas over ${wk} weeks`, '15 minutes a week')];
       case 'pay': return [
-        P2(r.category === 'Payments' ? `Open a ${n} wallet or channel with ${M(c)} and route 5 to 10 small payments a month through it.` : `Sign up for ${n}'s card (KYC), top it up with ${M(c)} on ${ch} and pay regular expenses with it.`, `${M(c)} held and about ${M(Math.max(1, 5 * x.gas))} in fees a month`, '30 minutes to set up'),
+        P2(r.category === 'Payments' ? `Open a ${n} wallet or channel with ${M(c)} of ${x.asset} and route 5 to 10 small payments a month through it.` : `Sign up for ${poss(n)} card (KYC), top it up with ${M(c)} on ${ch} and pay regular expenses with it.`, `${M(c)} held and about ${M(Math.max(1, 5 * x.gas))} in fees a month`, '30 minutes to set up'),
         P2(`Keep the balance steady rather than withdrawing after each use: payment programs tend to weigh both volume and the balance held.`, 'the balance stays parked', 'ongoing')];
       case 'insure': return [
-        P2(`Underwrite: deposit ${M(c)} into ${n}'s capital pool on ${ch}; you earn premiums and take the loss if a covered event pays out.`, `${M(c)} of capital at risk and ${gas2} of gas`, '10 minutes'),
+        P2(`Underwrite: deposit ${M(c)} into ${poss(n)} capital pool on ${ch}; you earn premiums and take the loss if a covered event pays out.`, `${M(c)} of capital at risk and ${gas2} of gas`, '10 minutes'),
         P2(`Buy a small cover with ${n} (about ${M(c * 0.02)}) on a position you already hold, so the wallet is on both sides of the market.`, `${M(c * 0.02)} of premium`, '10 minutes')];
       case 'gov': return [
         P2(`Lock ${M(c)} through ${n} on ${ch} and vote in every epoch: governance-incentive programs pay those who vote, not those who only lock.`, `${M(c)} locked and ${gas2} of gas`, '10 minutes'),
@@ -179,8 +180,8 @@
         P2(`Onboard with ${n} (KYC), fund ${M(c)} and place one buy and one sell order on its most liquid market on ${ch}.`, `${M(c)} of capital and the trading fees`, '1 day for KYC, then 15 minutes'),
         P2(`Repeat a small round trip each week so the account shows recurring volume.`, 'about 0.2% of the volume in fees', '10 minutes a week')];
       default: return [
-        P2(`Deposit ${M(c)} of USDC into ${n}'s main product on ${ch} and keep the position open.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
-        P2(`Use one more of ${n}'s features each week, a deposit, a swap or a vote, so the wallet records activity in every weekly snapshot.`, `about ${M(x.gas * wk)} of gas over ${wk} weeks`, '5 minutes a week')];
+        P2(`Deposit ${M(c)} of ${x.asset} into ${poss(n)} main product on ${ch} and keep the position open.`, `${M(c)} of capital and ${gas2} of gas`, '10 minutes'),
+        P2(`Use one more of ${poss(n)} features each week, a deposit, a swap or a vote, so the wallet records activity in every weekly snapshot.`, `about ${M(x.gas * wk)} of gas over ${wk} weeks`, '5 minutes a week')];
     }
   }
 
@@ -195,30 +196,31 @@
     }
     const gas = gasOf(route), hold = age === null ? 60 : age < 120 ? 90 : age < 365 ? 60 : 45, weeks = Math.ceil(hold / 7);
     const second = r.chains.find((c) => c !== route && gasOf(c) < 1) || null;
-    const x = { route, gas, capital: cap, hold, weeks, second };
+    const asset = route === 'Bitcoin' ? 'BTC' : 'USDC';
+    const x = { route, gas, capital: cap, hold, weeks, second, asset };
     const steps = [];
     const others = r.chains.length > 1 ? `; it counts TVL on ${r.chains.length} chains (${r.chains.slice(0, 4).join(', ')}${r.chains.length > 4 ? '…' : ''})` : '';
     steps.push({
-      t: `Fund a fresh wallet on ${route} with ${money(cap)} of USDC and ${money(Math.max(5, gas * (6 + weeks)))} of gas${others}. ` +
+      t: `Fund a fresh wallet on ${route} with ${money(cap)} of ${asset} and ${money(Math.max(5, gas * (6 + weeks)))} of gas${others}. ` +
         (route !== main ? `${main} carries most of it, but a transaction there costs about ${money(gasOf(main))}, so a ${money(cap)} position is cheaper to farm on ${route} at about ${money(gas)}.` : `${route} is where most of its TVL sits, at about ${money(gas)} a transaction.`),
       c: `${money(cap)} of capital, sized from its ${money(tvl)} TVL${age !== null && age < 90 ? ' and halved because it is under 90 days old' : ''}`, d: '10 minutes',
     });
     for (const m of moves(r, x)) steps.push(m);
     const c7 = r.change_7d;
     steps.push(c7 === null ? { t: `DefiLlama reports no 7-day change for ${n}: open its TVL chart before depositing and enter only if TVL has held for the last two weeks.`, c: 'nothing', d: '5 minutes' }
-      : c7 >= 10 ? { t: `${n}'s TVL rose ${pct(c7)} in 7 days to ${money(tvl)}: capital is arriving and a fixed points pool is split more ways each week, so deposit the full size now rather than averaging in.`, c: 'no extra cost', d: 'today' }
-      : c7 <= -10 ? { t: `${n}'s TVL fell ${pct(c7)} in 7 days to ${money(tvl)}: stage the entry, half now and half in 7 days only if TVL holds above ${money(tvl * 0.9)}.`, c: `a second deposit's gas, about ${money(2 * gas)}`, d: '7 days to complete the entry' }
-      : { t: `${n}'s TVL is steady (${pct(c7)} in 7 days at ${money(tvl)}): a single entry is fine, then compare its TVL each week with today's figure.`, c: 'nothing', d: '2 minutes a week' });
+      : c7 >= 10 ? { t: `${poss(n)} TVL rose ${Math.abs(c7).toFixed(1)}% in 7 days to ${money(tvl)}: capital is arriving and a fixed points pool is split more ways each week, so deposit the full size now rather than averaging in.`, c: 'no extra cost', d: 'today' }
+      : c7 <= -10 ? { t: `${poss(n)} TVL fell ${Math.abs(c7).toFixed(1)}% in 7 days to ${money(tvl)}: stage the entry, half now and half in 7 days only if TVL holds above ${money(tvl * 0.9)}.`, c: `a second deposit's gas, about ${money(2 * gas)}`, d: '7 days to complete the entry' }
+      : { t: `${poss(n)} TVL is steady (${pct(c7)} in 7 days at ${money(tvl)}): a single entry is fine, then compare its TVL each week with today's figure.`, c: 'nothing', d: '2 minutes a week' });
     if (tokenSib) steps.push({ t: `Caution: ${tokenSib.name} already records the ${tokenSib.symbol || tokenSib.gecko_id} token. ${n} records none, but its rewards may be paid in that token rather than a new one, so read the value below as an upper bound.`, c: 'nothing', d: '5 minutes' });
     if (sibs.length) {
       const fam = sibs.reduce((s, o) => s + o.tvl_usd, tvl);
       steps.push({ t: `Also open a small position in ${sibs.slice(0, 3).map((o) => o.name).join(' and ')}: products from the same team on this board (${money(fam)} combined), and a single token would most likely cover the family.`, c: `about ${money(cap * 0.25)} more capital`, d: '15 minutes' });
     }
-    steps.push({ t: `Hold for at least ${hold} days (${weeks} weekly snapshots). ${n} has ${age === null ? 'run since an unreported date' : 'run ' + age + ' days since ' + r.listed_at} with no token recorded; ${age !== null && age < 120 ? 'a young protocol is usually still early in its first points season, so the longer hold' : 'the hold spans more than one snapshot'}.`, c: `${money(cap)} parked`, d: `${hold} days` });
+    steps.push({ t: `Hold for at least ${hold} days (${weeks} weekly snapshots). ${n} has ${age === null ? 'run since an unreported date' : 'run ' + age + ' days since ' + r.listed_at} with no token recorded; ${age !== null && age < 120 ? 'a young protocol is usually still early in its first points season, so the longer hold' : 'a protocol that has gone this long without one tends to reward steady, retroactive use, so keep the position open through the whole window rather than in bursts'}.`, c: `${money(cap)} parked`, d: `${hold} days` });
     const per = (r.implied_value_usd / tvl) * P.airdrop_share, ev = cap * per;
     const spend = gas * (6 + weeks);
-    steps.push({ t: `Value check: the board implies ${money(r.implied_value_usd)} for a ${n} token (range ${money(r.low_usd)} to ${money(r.high_usd)}). If ${P.airdrop_share * 100}% goes to users pro-rata to TVL, ${money(cap)} earns about ${money(ev)}, ${(per * 100).toFixed(2)}% of the deposit, against about ${money(spend)} of gas; break-even deposit is ${money(spend / per)}.`, c: `about ${money(spend)} of gas over the plan`, d: 'at the token event' });
-    steps.push({ t: `Exit rule: withdraw if ${n}'s TVL falls under ${money(tvl * 0.7)} (30% below today's) or one week prints worse than -25%; claim only through ${n}'s own app, never a link sent to you.`, c: `about ${money(2 * gas)} of gas to withdraw`, d: '10 minutes' });
+    steps.push({ t: `Value check: the board implies ${money(r.implied_value_usd)} for ${poss(n)} token (range ${money(r.low_usd)} to ${money(r.high_usd)}). If ${P.airdrop_share * 100}% goes to users pro-rata to TVL, ${money(cap)} earns about ${money(ev)}, ${(per * 100).toFixed(2)}% of the deposit, against about ${money(spend)} of gas; break-even deposit is ${money(spend / per)}.`, c: `about ${money(spend)} of gas over the plan`, d: 'at the token event' });
+    steps.push({ t: `Exit rule: withdraw if ${poss(n)} TVL falls under ${money(tvl * 0.7)} (30% below today's) or one week prints worse than -25%; claim only through ${poss(n)} own app, never a link sent to you.`, c: `about ${money(2 * gas)} of gas to withdraw`, d: '10 minutes' });
     return { steps, capital: cap, hold, route, ev_per_1k: 1000 * per, ev };
   }
 
