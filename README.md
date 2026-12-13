@@ -47,10 +47,13 @@ launch odds   = σ(−2.34 + 2.041 · ln(1 + years with no token) + 0.119 · ln(
   - costs: gas on the cheapest chain it runs on, friction, and carry against a 4% T-bill;
   - net, hours, net per hour, and a FARM / MARGINAL / SKIP verdict at $50 an hour.
 
-  At $7.5k for 12 weeks: 34 FARM, 114 MARGINAL, 37 SKIP. Each plan has 9–10 costed, timed steps with category-specific click paths, ending in a total line. A best-route strip splits the position across the five best rows, with its total cost and its net at the base drop share and at half of it.
+  At $7.5k for 12 weeks: 34 FARM, 114 MARGINAL, 37 SKIP. Each plan has 9–10 steps with category-specific click paths, ending in a total line.
+  - Every step carries a dollar cost and work minutes. The dossier shows them as columns, and `selfChecks()` asserts that they sum to the economics block for all 185 rows.
+  - A best-route strip splits the position across the five best rows, with its total cost and its net at the base drop share and at half of it.
 - **The page.** `dashboard/model.js` is shared: `main.ts` runs it in Node and the page refits it in the browser.
-  - Seven self-checks, run in the browser by `selfChecks()` against board.json: checksum, rank order, watchlist 40/40, ledger 758, refit equals the printed coefficients, every value re-derives, placebos out.
-  - A "Tokens that trade" tab lists every priced comp against its held-out prediction.
+  - Eight self-checks, run in the browser by `selfChecks()` against board.json: checksum, rank order, watchlist 40/40, ledger 758, refit equals the printed coefficients, every value re-derives, every plan sums to its economics, placebos out.
+  - A "Tokens: 236, none ranked" tab lists every priced comp against its held-out prediction.
+  - The dossier can expand to the full width, and the evidence block can fold to one header; both states are kept in the URL.
   - A compare tray, and a criteria map (also at the top of `app.js`).
 
 ## Layout
